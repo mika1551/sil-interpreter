@@ -14,20 +14,18 @@ import MachineInterpreter (MachineError, validateMachine)
 import Operations (binOpName)
 
 data StackDepthInfo = StackDepthInfo
-  { instructionDepths :: [Maybe Int] -- Depth after each instruction; Nothing means unreachable.
+  { instructionDepths :: [Maybe Int] 
   , maximumStackDepth :: Int
-  , finalStackDepth :: Maybe Int -- Nothing when no path reaches normal termination.
+  , finalStackDepth :: Maybe Int 
   } deriving (Eq, Show)
 
 data StackDepthError
   = InvalidMachine MachineError
-  | StackDepthUnderflow Int Int Int -- Instruction, required depth, actual depth.
-  | InconsistentStackDepth Int Int Int -- Instruction (or exit), first depth, incoming depth.
+  | StackDepthUnderflow Int Int Int 
+  | InconsistentStackDepth Int Int Int 
   | InvalidStackOperand Int String
   deriving (Eq, Show)
 
--- Propagate depths through the control-flow graph, visiting each instruction
--- once. Revisited nodes must agree, including loop back edges and the exit.
 analyzeStackDepth :: MachineProgram -> Either StackDepthError StackDepthInfo
 analyzeStackDepth program@(MachineProgram instructions) = do
   either (Left . InvalidMachine) Right (validateMachine program)
@@ -70,7 +68,6 @@ analyzeStackDepth program@(MachineProgram instructions) = do
       MatchFail -> []
       _ -> [pc + 1]
 
--- Minimum input depth and net change, shared by validation and annotation.
 effect :: Instruction -> (Int, Int)
 effect instruction = case instruction of
   ReadInput -> (0, 1)
