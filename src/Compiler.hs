@@ -14,8 +14,43 @@ compileProgram (Program statements) = MachineProgram (fst (compileStatements pre
 
 compileProgramChecked :: Program -> Either String MachineProgram
 compileProgramChecked program = do
+  rejectInterpreterFeatures program
   let compiled = compileProgram program
   either (Left . show) (const (Right compiled)) (analyzeStackDepth compiled)
+
+interpreterOnly :: String
+interpreterOnly = "declarations, function calls, and returns require the direct interpreter"
+
+rejectInterpreterFeatures :: Program -> Either String ()
+rejectInterpreterFeatures (Program statements) = mapM_ checkStmt statements
+  where
+    checkStmt statement = case statement of
+      ScopedBlock _ -> Left interpreterOnly
+      CallStmt _ _ -> Left interpreterOnly
+      Return _ -> Left interpreterOnly
+      ReadVar _ -> Right ()
+      Write expression -> checkExpr expression
+      Assign _ expression -> checkExpr expression
+      AssignOp _ _ expression -> checkExpr expression
+      SetIndex target index value -> mapM_ checkExpr [target, index, value]
+      SetIndexOp target index _ value -> mapM_ checkExpr [target, index, value]
+      While condition body -> checkExpr condition >> checkStmt body
+      DoWhile body condition -> checkStmt body >> checkExpr condition
+      For initial condition step body -> checkExpr condition >> mapM_ checkStmt [initial, step, body]
+      If condition yes no -> checkExpr condition >> checkStmt yes >> mapM_ checkStmt no
+      Switch expression branches -> checkExpr expression >> mapM_ (checkStmt . snd) branches
+      Block body -> mapM_ checkStmt body
+      Skip -> Right ()
+    checkExpr expression = case expression of
+      Call _ _ -> Left interpreterOnly
+      Bin _ left right -> mapM_ checkExpr [left, right]
+      ArrayLiteral items -> mapM_ checkExpr items
+      SExpression _ items -> mapM_ checkExpr items
+      Index target index -> mapM_ checkExpr [target, index]
+      Length target -> checkExpr target
+      Var _ -> Right ()
+      Const _ -> Right ()
+      StringLiteral _ -> Right ()
 
 compileStatements :: String -> Int -> Maybe String -> [Stmt] -> ([Instruction], Int)
 compileStatements prefix next continuation statements = case statements of
@@ -44,6 +79,9 @@ compileStmt prefix next continuation statement = case statement of
         ++ [LoadVar objectTemp, LoadVar indexTemp, LoadVar objectTemp, LoadVar indexTemp, LoadIndex]
         ++ compileExpr value ++ [ApplyBinOp op, StoreIndex], next + 1)
   Block statements -> compileStatements prefix next continuation statements
+  ScopedBlock _ -> error interpreterOnly
+  CallStmt _ _ -> error interpreterOnly
+  Return _ -> error interpreterOnly
   Skip -> ([], next)
   Switch scrutinee branches -> compileSwitch prefix next continuation scrutinee branches
   If condition thenBranch elseBranch ->
@@ -84,6 +122,7 @@ compileStmt prefix next continuation statement = case statement of
 compileExpr :: Expr -> [Instruction]
 compileExpr expression = case expression of
   Var name -> [LoadVar name]
+  Call _ _ -> error interpreterOnly
   Const value -> [PushConst value]
   Bin op left right -> compileExpr left ++ compileExpr right ++ [ApplyBinOp op]
   StringLiteral text -> [PushString text]
@@ -108,6 +147,9 @@ statementNames statement = case statement of
   For initial condition step body -> expressionNames condition ++ concatMap statementNames [initial, step, body]
   If condition yes no -> expressionNames condition ++ statementNames yes ++ maybe [] statementNames no
   Block statements -> concatMap statementNames statements
+  ScopedBlock _ -> error interpreterOnly
+  CallStmt _ _ -> error interpreterOnly
+  Return _ -> error interpreterOnly
   Skip -> []
   Switch scrutinee branches -> expressionNames scrutinee ++ concatMap (\(p, body) -> map fst (PM.patternBindings p) ++ statementNames body) branches
 

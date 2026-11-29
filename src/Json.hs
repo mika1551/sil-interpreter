@@ -84,6 +84,9 @@ stmtJson statement = case statement of
   For initial condition step body -> sequenceJson [initial, While condition (Block [body, step])]
   If condition thenBranch elseBranch -> object [("if", object [("cond", exprJson condition), ("then", stmtJson thenBranch), ("else", maybe (string "skip") stmtJson elseBranch)])]
   Block statements -> sequenceJson statements
+  ScopedBlock _ -> error interpreterOnly
+  CallStmt _ _ -> error interpreterOnly
+  Return _ -> error interpreterOnly
   Switch scrutinee branches -> object [("switch", object
     [("scrutinee", exprJson scrutinee), ("branches", JsonArray (map branchJson branches))])]
     where
@@ -110,6 +113,7 @@ patternJson patternValue = case patternValue of
 exprJson :: Expr -> JsonValue
 exprJson expression = case expression of
   Var name -> object [("var", string name)]
+  Call _ _ -> error interpreterOnly
   Const value -> object [("const", JsonNumber value)]
   StringLiteral text -> object [("string", string text)]
   ArrayLiteral values -> object [("array", JsonArray (map exprJson values))]
@@ -117,6 +121,9 @@ exprJson expression = case expression of
   Index target index -> object [("elem", exprJson target), ("index", exprJson index)]
   Length target -> object [("length", exprJson target)]
   Bin op left right -> object [("binop", string (binOpName op)), ("left", exprJson left), ("right", exprJson right)]
+
+interpreterOnly :: String
+interpreterOnly = "declarations, function calls, and returns have no legacy JSON representation"
 
 object :: [(String, JsonValue)] -> JsonValue
 object = JsonObject

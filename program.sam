@@ -1,36 +1,187 @@
-[
-  "READ",
-  { "ST": "rep" },
-  { "JMP": "L_while_cond_3" },
-  { "LABEL": "L_while_cody_2" },
-  { "LD": "rep" },
-  { "CONST": 1 },
-  { "BINOP": "-" },
-  { "ST": "rep" },
-  "READ",
-  { "ST": "n" },
-  { "CONST": 1 },
-  { "ST": "f" },
-  { "JMP": "L_while_cond_9" },
-  { "LABEL": "L_while_cody_8" },
-  { "LD": "f" },
-  { "LD": "n" },
-  { "BINOP": "*" },
-  { "ST": "f" },
-  { "LD": "n" },
-  { "CONST": 1 },
-  { "BINOP": "-" },
-  { "ST": "n" },
-  { "LABEL": "L_while_cond_9" },
-  { "LD": "n" },
-  { "CONST": 0 },
-  { "BINOP": ">" },
-  { "JNZ": "L_while_cody_8" },
-  { "LD": "f" },
-  "WRITE",
-  { "LABEL": "L_while_cond_3" },
-  { "LD": "rep" },
-  { "CONST": 0 },
-  { "BINOP": ">" },
-  { "JNZ": "L_while_cody_2" }
-]
+                                READ                            --   1
+                                ST smth                         --   0
+                                STRING "["                      --   1
+                                ST buf                          --   0
+                                LD smth                         --   1
+                                ARRAY 1                         --   1
+                                CONST 0                         --   2
+                                ARRAY 2                         --   1
+                                SEXP "nil", 0                   --   2
+                                SEXP "cons", 2                  --   1
+                                ST stack                        --   0
+                                JMP L_while_cond_1              --   0
+L_while_cody_0:                 LD stack                        --   1
+                                SCOPE                           --   1
+                                ST $match_2                     --   0
+                                ENTER                           --   0
+                                LD $match_2                     --   1
+                                PATT TAG "cons", 2              --   1
+                                JZ L_match_no_3                 --   0
+                                LD $match_2                     --   1
+                                CONST 0                         --   2
+                                ELEM                            --   1
+                                PATT #array                     --   1
+                                JZ L_match_no_4                 --   0
+                                LD $match_2                     --   1
+                                CONST 0                         --   2
+                                ELEM                            --   1
+                                LENGTH                          --   1
+                                CONST 2                         --   2
+                                BINOP "=="                      --   1
+                                JZ L_match_no_4                 --   0
+                                JMP L_match_branch_2_0          --   0
+L_match_no_4:                   MF                              --   0
+L_match_no_3:                   MF                              --   0
+L_match_branch_2_0:             SCOPE                           --   0
+                                LD $match_2                     --   1
+                                CONST 0                         --   2
+                                ELEM                            --   1
+                                CONST 0                         --   2
+                                ELEM                            --   1
+                                ST vector                       --   0
+                                LD $match_2                     --   1
+                                CONST 0                         --   2
+                                ELEM                            --   1
+                                CONST 1                         --   2
+                                ELEM                            --   1
+                                ST pos                          --   0
+                                LD $match_2                     --   1
+                                CONST 1                         --   2
+                                ELEM                            --   1
+                                ST tl                           --   0
+                                ENTER                           --   0
+                                LD pos                          --   1
+                                LD vector                       --   2
+                                LENGTH                          --   2
+                                BINOP ">="                      --   1
+                                JZ L_else_11                    --   0
+                                LD buf                          --   1
+                                STRING "]"                      --   2
+                                BINOP "+"                       --   1
+                                ST buf                          --   0
+                                LD tl                           --   1
+                                ST stack                        --   0
+                                JMP L_match_end_2               --   0
+L_else_11:                      LD pos                          --   1
+                                LD vector                       --   2
+                                LENGTH                          --   2
+                                BINOP "<"                       --   1
+                                LD pos                          --   2
+                                CONST 0                         --   3
+                                BINOP ">"                       --   2
+                                BINOP "&&"                      --   1
+                                JZ L_end_5                      --   0
+                                LD buf                          --   1
+                                STRING ", "                     --   2
+                                BINOP "+"                       --   1
+                                ST buf                          --   0
+L_end_5:                        LD vector                       --   1
+                                LD pos                          --   2
+                                ELEM                            --   1
+                                ST current                      --   0
+                                LD pos                          --   1
+                                CONST 1                         --   2
+                                BINOP "+"                       --   1
+                                ST pos                          --   0
+                                LD current                      --   1
+                                SCOPE                           --   1
+                                ST $match_6                     --   0
+                                ENTER                           --   0
+                                LD $match_6                     --   1
+                                PATT #int                       --   1
+                                JZ L_match_no_7                 --   0
+                                JMP L_match_branch_6_0          --   0
+L_match_no_7:                   LD $match_6                     --   1
+                                PATT #string                    --   1
+                                JZ L_match_no_8                 --   0
+                                JMP L_match_branch_6_1          --   0
+L_match_no_8:                   LD $match_6                     --   1
+                                PATT #array                     --   1
+                                JZ L_match_no_9                 --   0
+                                JMP L_match_branch_6_2          --   0
+L_match_no_9:                   LD $match_6                     --   1
+                                PATT #sexp                      --   1
+                                JZ L_match_no_10                --   0
+                                JMP L_match_branch_6_3          --   0
+L_match_no_10:                  MF                              --   0
+L_match_branch_6_0:             SCOPE                           --   0
+                                LD $match_6                     --   1
+                                ST x                            --   0
+                                ENTER                           --   0
+                                LD buf                          --   1
+                                LD x                            --   2
+                                BINOP "+"                       --   1
+                                ST buf                          --   0
+                                LD vector                       --   1
+                                LD pos                          --   2
+                                ARRAY 2                         --   1
+                                LD tl                           --   2
+                                SEXP "cons", 2                  --   1
+                                ST stack                        --   0
+                                JMP L_match_end_6               --   0
+L_match_branch_6_1:             SCOPE                           --   0
+                                LD $match_6                     --   1
+                                ST s                            --   0
+                                ENTER                           --   0
+                                LD buf                          --   1
+                                LD s                            --   2
+                                BINOP "+"                       --   1
+                                ST buf                          --   0
+                                LD vector                       --   1
+                                LD pos                          --   2
+                                ARRAY 2                         --   1
+                                LD tl                           --   2
+                                SEXP "cons", 2                  --   1
+                                ST stack                        --   0
+                                JMP L_match_end_6               --   0
+L_match_branch_6_2:             SCOPE                           --   0
+                                LD $match_6                     --   1
+                                ST a                            --   0
+                                ENTER                           --   0
+                                LD buf                          --   1
+                                STRING "array ["                --   2
+                                BINOP "+"                       --   1
+                                ST buf                          --   0
+                                LD a                            --   1
+                                CONST 0                         --   2
+                                ARRAY 2                         --   1
+                                LD vector                       --   2
+                                LD pos                          --   3
+                                ARRAY 2                         --   2
+                                LD tl                           --   3
+                                SEXP "cons", 2                  --   2
+                                SEXP "cons", 2                  --   1
+                                ST stack                        --   0
+                                JMP L_match_end_6               --   0
+L_match_branch_6_3:             SCOPE                           --   0
+                                LD $match_6                     --   1
+                                ST s                            --   0
+                                ENTER                           --   0
+                                LD buf                          --   1
+                                STRING "sexp ["                 --   2
+                                BINOP "+"                       --   1
+                                ST buf                          --   0
+                                LD s                            --   1
+                                CONST 0                         --   2
+                                ARRAY 2                         --   1
+                                LD vector                       --   2
+                                LD pos                          --   3
+                                ARRAY 2                         --   2
+                                LD tl                           --   3
+                                SEXP "cons", 2                  --   2
+                                SEXP "cons", 2                  --   1
+                                ST stack                        --   0
+                                JMP L_match_end_6               --   0
+L_match_end_6:                  LEAVE                           --   0
+                                LEAVE                           --   0
+                                JMP L_match_end_2               --   0
+                                JMP L_match_end_2               -- unreachable
+L_match_end_2:                  LEAVE                           --   0
+                                LEAVE                           --   0
+                                JMP L_while_cond_1              --   0
+L_while_cond_1:                 LD stack                        --   1
+                                SEXP "nil", 0                   --   2
+                                BINOP "!="                      --   1
+                                JNZ L_while_cody_0              --   0
+                                LD buf                          --   1
+                                WRITE                           --   0

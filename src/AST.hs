@@ -1,6 +1,8 @@
 module AST
   ( Program (..)
   , Stmt (..)
+  , Scope (..)
+  , Decl (..)
   , Expr (..)
   , BinOp (..)
   , Pattern (..)
@@ -23,8 +25,19 @@ data Stmt
   | If Expr Stmt (Maybe Stmt)
   | Switch Expr [(Pattern, Stmt)]
   | Block [Stmt]
+  | ScopedBlock Scope
+  | CallStmt String [Expr]
+  | Return (Maybe Expr)
   | Skip
   
+  deriving (Eq, Show)
+
+data Scope = Scope [Decl] [Stmt]
+  deriving (Eq, Show)
+
+data Decl
+  = VarDecl [(String, Maybe Expr)]
+  | FunDecl String [String] Scope
   deriving (Eq, Show)
 
 data Pattern
@@ -42,6 +55,7 @@ data PatternType = ArrayType | IntType | StringType | SExpressionType
 
 data Expr
   = Var String
+  | Call String [Expr]
   | Const Int
   | Bin BinOp Expr Expr
   | StringLiteral String

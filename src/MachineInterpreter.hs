@@ -61,6 +61,7 @@ runtimeResult = either (Left . convert) Right
       I.InvalidCharacter code -> InvalidCharacter code
       I.CyclicOutput -> CyclicOutput
       I.NoMatchingPattern -> NoMatchingPattern
+      _ -> TypeError (show err)
 
 validateMachine :: MachineProgram -> Either MachineError ()
 validateMachine (MachineProgram instructions) = void (validatedLabels instructions)

@@ -1,6 +1,7 @@
 module Parser
   ( ParseError
   , parseProgram
+  , parseInterpreterProgram
   ) where
 
 import AST
@@ -10,7 +11,7 @@ import Data.Aeson (eitherDecodeStrictText)
 import qualified Data.Text as Text
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.Void (Void)
-import Text.Megaparsec (Parsec, anySingle, match, sepBy, between, eof, errorBundlePretty, many, notFollowedBy, parse, satisfy, some, try)
+import Text.Megaparsec (Parsec, anySingle, match, sepBy, sepBy1, between, eof, errorBundlePretty, many, notFollowedBy, parse, satisfy, some, try)
 import Text.Megaparsec.Char (char, space1, string)
 import qualified Text.Megaparsec.Char.Lexer as L
 import Data.Maybe (fromMaybe)
@@ -18,22 +19,44 @@ import Data.Maybe (fromMaybe)
 type ParseError = String
 type Parser = Parsec Void String
 
+data Dialect = Legacy | Scoped
+  deriving (Eq)
+
 parseProgram :: String -> Either ParseError Program
-parseProgram source = case parse (spaces *> programP <* eof) "<input>" source of
+parseProgram = parseWith (Program <$> braces (some (stmtP Legacy)))
+
+parseInterpreterProgram :: String -> Either ParseError Program
+parseInterpreterProgram = parseWith (Program . pure . ScopedBlock <$> scopeP)
+
+parseWith :: Parser Program -> String -> Either ParseError Program
+parseWith program source = case parse (spaces *> program <* eof) "<input>" source of
   Left err -> Left (errorBundlePretty err)
-  Right program -> Right program
+  Right result -> Right result
 
-programP :: Parser Program
-programP = Program <$> between (symbol "{") (symbol "}") (some stmtP)
+scopeP :: Parser Scope
+scopeP = braces (Scope <$> many (declarationP <* symbol ";") <*> some (stmtP Scoped))
 
-stmtP :: Parser Stmt
-stmtP = blockP <|> readP <|> writeP <|> ifP <|> whileP
-    <|> doWhileP <|> forP <|> switchP <|> skipP <|> assignmentP
+declarationP :: Parser Decl
+declarationP = (keyword "var" *> (VarDecl <$> (variableP `sepBy1` symbol ",")))
+  <|> (keyword "fun" *> (FunDecl <$> name <*> parenthesized (name `sepBy` symbol ",") <*> scopeP))
+  where
+    name = identifier Scoped
+    variableP = (,) <$> name <*> optional (symbol "=" *> exprP Scoped)
 
-switchP :: Parser Stmt
-switchP = do
+stmtP :: Dialect -> Parser Stmt
+stmtP dialect = blockP dialect <|> readP dialect <|> writeP dialect <|> ifP dialect
+    <|> whileP dialect <|> doWhileP dialect <|> forP dialect <|> switchP dialect
+    <|> skipP <|> returnP <|> assignmentP dialect
+  where
+    returnP
+      | dialect == Scoped = keyword "return" *> (Return <$> optional (exprP Scoped))
+          <* optional (symbol ";" <|> symbol ":")
+      | otherwise = empty
+
+switchP :: Dialect -> Parser Stmt
+switchP dialect = do
   keyword "switch"
-  scrutinee <- parenthesized exprP
+  scrutinee <- parenthesized (exprP dialect)
   branches <- between (symbol "{") (symbol "}") $ do
     first <- branchP
     rest <- many (symbol "|" *> branchP)
@@ -43,110 +66,112 @@ switchP = do
   where
     branchP = do
       keyword "case"
-      patternValue <- patternP
+      patternValue <- patternP dialect
       symbol "->"
-      body <- some stmtP
+      body <- some (stmtP dialect)
       pure (patternValue, Block body)
 
-patternP :: Parser Pattern
-patternP = do
-  first <- patternPrimaryP
-  rest <- optional (symbol ":" *> patternP)
+patternP :: Dialect -> Parser Pattern
+patternP dialect = do
+  first <- patternPrimaryP dialect
+  rest <- optional (symbol ":" *> (patternP dialect))
   pure (maybe first (\tailPattern -> SExpressionPattern "cons" [first, tailPattern]) rest)
 
-patternPrimaryP :: Parser Pattern
-patternPrimaryP = Wildcard <$ symbol "_"
+patternPrimaryP :: Dialect -> Parser Pattern
+patternPrimaryP dialect = Wildcard <$ symbol "_"
   <|> StringPattern <$> stringLiteralP
   <|> NumberPattern . ord <$> lexeme (between (char '\'') (char '\'') L.charLiteral)
-  <|> (do name <- identifier
-          nested <- optional (symbol "@" *> patternP)
+  <|> (do name <- identifier dialect
+          nested <- optional (symbol "@" *> (patternP dialect))
           pure (BindPattern name (fromMaybe Wildcard nested)))
-  <|> ArrayPattern <$> between (symbol "[") (symbol "]") (patternP `sepBy` symbol ",")
+  <|> ArrayPattern <$> between (symbol "[") (symbol "]") ((patternP dialect) `sepBy` symbol ",")
   <|> foldr (\item rest -> SExpressionPattern "cons" [item, rest]) (SExpressionPattern "nil" [])
-        <$> between (symbol "{") (symbol "}") (patternP `sepBy` symbol ",")
+        <$> between (symbol "{") (symbol "}") ((patternP dialect) `sepBy` symbol ",")
   <|> (do name <- lexeme ((:) <$> satisfy isAsciiUpper <*> many (satisfy identifierContinue))
-          arguments <- optional (parenthesized (patternP `sepBy` symbol ","))
+          arguments <- optional (parenthesized ((patternP dialect) `sepBy` symbol ","))
           pure (SExpressionPattern name (fromMaybe [] arguments)))
   <|> (symbol "#" *> (TypePattern <$> typeP))
-  <|> parenthesized patternP
+  <|> parenthesized (patternP dialect)
   where
     typeP = ArrayType <$ keyword "array" <|> IntType <$ keyword "int"
       <|> StringType <$ keyword "string" <|> SExpressionType <$ keyword "sexp"
 
-blockP :: Parser Stmt
-blockP = Block <$> between (symbol "{") (symbol "}") (many stmtP)
+blockP :: Dialect -> Parser Stmt
+blockP Scoped = ScopedBlock <$> scopeP
+blockP Legacy = Block <$> braces (many (stmtP Legacy))
 
-readP :: Parser Stmt
-readP = do
+readP :: Dialect -> Parser Stmt
+readP dialect = do
   keyword "read"
-  name <- parenthesized identifier
+  name <- parenthesized (identifier dialect)
   optionalSemicolon
   pure (ReadVar name)
 
-writeP :: Parser Stmt
-writeP = do
+writeP :: Dialect -> Parser Stmt
+writeP dialect = do
   keyword "write"
-  value <- parenthesized exprP
+  value <- parenthesized (exprP dialect)
   optionalSemicolon
   pure (Write value)
 
-ifP :: Parser Stmt
-ifP = do
+ifP :: Dialect -> Parser Stmt
+ifP dialect = do
   keyword "if"
-  condition <- parenthesized exprP
-  thenBranch <- stmtP
-  elseBranch <- optional elsePartP
+  condition <- parenthesized (exprP dialect)
+  thenBranch <- stmtP dialect
+  elseBranch <- optional (elsePartP dialect)
   pure (If condition thenBranch elseBranch)
 
-elsePartP :: Parser Stmt
-elsePartP = (keyword "else" *> stmtP) <|> do
+elsePartP :: Dialect -> Parser Stmt
+elsePartP dialect = (keyword "else" *> (stmtP dialect)) <|> do
   keyword "elif"
-  condition <- parenthesized exprP
-  thenBranch <- stmtP
-  rest <- optional elsePartP
+  condition <- parenthesized (exprP dialect)
+  thenBranch <- stmtP dialect
+  rest <- optional (elsePartP dialect)
   pure (If condition thenBranch rest)
 
-whileP :: Parser Stmt
-whileP = do
+whileP :: Dialect -> Parser Stmt
+whileP dialect = do
   keyword "while"
-  condition <- parenthesized exprP
-  While condition <$> stmtP
+  condition <- parenthesized (exprP dialect)
+  While condition <$> (stmtP dialect)
 
-doWhileP :: Parser Stmt
-doWhileP = do
+doWhileP :: Dialect -> Parser Stmt
+doWhileP dialect = do
   keyword "do"
-  body <- stmtP
+  body <- stmtP dialect
   keyword "while"
-  condition <- parenthesized exprP
+  condition <- parenthesized (exprP dialect)
   optionalSemicolon
   pure (DoWhile body condition)
 
-forP :: Parser Stmt
-forP = do
+forP :: Dialect -> Parser Stmt
+forP dialect = do
   keyword "for"
   symbol "("
-  initial <- assignmentCore
+  initial <- assignmentCore dialect
   symbol ";"
-  condition <- exprP
+  condition <- exprP dialect
   symbol ";"
-  step <- assignmentCore
+  step <- assignmentCore dialect
   symbol ")"
-  For initial condition step <$> stmtP
+  For initial condition step <$> (stmtP dialect)
 
-assignmentP :: Parser Stmt
-assignmentP = assignmentCore <* optionalSemicolon
+assignmentP :: Dialect -> Parser Stmt
+assignmentP dialect = assignmentCore dialect <* optionalSemicolon
 
-assignmentCore :: Parser Stmt
-assignmentCore = do
-  target <- primaryP
-  operation <- assignmentOperator
-  expression <- exprP
-  case (target, operation) of
-    (Var name, Nothing) -> pure (Assign name expression)
-    (Var name, Just op) -> pure (AssignOp name op expression)
-    (Index object index, Nothing) -> pure (SetIndex object index expression)
-    (Index object index, Just op) -> pure (SetIndexOp object index op expression)
-    _ -> fail "assignment requires a variable or indexed element"
+assignmentCore :: Dialect -> Parser Stmt
+assignmentCore dialect = do
+  target <- primaryP dialect
+  case target of
+    Call name arguments -> pure (CallStmt name arguments)
+    Var name -> assignmentTo (Assign name) (AssignOp name)
+    Index object index -> assignmentTo (SetIndex object index) (SetIndexOp object index)
+    _ -> fail "statement requires a function call, a variable, or an indexed element"
+  where
+    assignmentTo assign assignOp = do
+      operation <- assignmentOperator
+      maybe assign assignOp operation <$> exprP dialect
 
 assignmentOperator :: Parser (Maybe BinOp)
 assignmentOperator = (Nothing <$ symbol "=")
@@ -163,23 +188,28 @@ optionalSemicolon = void (optional (symbol ";"))
 parenthesized :: Parser a -> Parser a
 parenthesized = between (symbol "(") (symbol ")")
 
-exprP :: Parser Expr
-exprP = orP
+braces :: Parser a -> Parser a
+braces = between (symbol "{") (symbol "}")
 
-orP :: Parser Expr
-orP = chainLeft andP (Bin Or <$ symbol "!!")
+exprP :: Dialect -> Parser Expr
+exprP dialect = orP dialect
 
-andP :: Parser Expr
-andP = chainLeft comparisonP (Bin And <$ symbol "&&")
+orP :: Dialect -> Parser Expr
+orP dialect = chainLeft (andP dialect) (Bin Or <$ symbol "!!")
 
-comparisonP :: Parser Expr
-comparisonP = chainLeft consP (Bin <$> comparisonOperator)
+andP :: Dialect -> Parser Expr
+andP dialect = chainLeft (comparisonP dialect) (Bin And <$ symbol "&&")
+
+comparisonP :: Dialect -> Parser Expr
+comparisonP dialect = chainLeft (consP dialect) (Bin <$> comparisonOperator)
 
 -- Cons binds less tightly than arithmetic and associates to the right.
-consP :: Parser Expr
-consP = do
-  first <- additiveP
-  rest <- optional (symbol ":" *> consP)
+consP :: Dialect -> Parser Expr
+consP dialect = do
+  first <- additiveP dialect
+  let tailP = symbol ":" *> consP dialect
+  -- In a return statement, a colon without a right operand ends the return.
+  rest <- optional (if dialect == Scoped then try tailP else tailP)
   pure (maybe first (\tailExpr -> SExpression "cons" [first, tailExpr]) rest)
 
 comparisonOperator :: Parser BinOp
@@ -187,12 +217,12 @@ comparisonOperator = Eq <$ symbol "==" <|> Neq <$ symbol "!="
   <|> Le <$ symbol "<=" <|> Ge <$ symbol ">="
   <|> Lt <$ symbol "<" <|> Gt <$ symbol ">"
 
-additiveP :: Parser Expr
-additiveP = chainLeft multiplicativeP
+additiveP :: Dialect -> Parser Expr
+additiveP dialect = chainLeft (multiplicativeP dialect)
   (Bin Add <$ symbol "+" <|> Bin Sub <$ symbol "-")
 
-multiplicativeP :: Parser Expr
-multiplicativeP = chainLeft primaryP
+multiplicativeP :: Dialect -> Parser Expr
+multiplicativeP dialect = chainLeft (primaryP dialect)
   (Bin Mul <$ symbol "*" <|> Bin Div <$ symbol "/" <|> Bin Mod <$ symbol "%")
 
 chainLeft :: Parser a -> Parser (a -> a -> a) -> Parser a
@@ -201,27 +231,34 @@ chainLeft operand operator = do
   rest <- many ((,) <$> operator <*> operand)
   pure (foldl (\left (combine, right) -> combine left right) first rest)
 
-primaryP :: Parser Expr
-primaryP = atomP >>= postfix
+primaryP :: Dialect -> Parser Expr
+primaryP dialect = atomP dialect >>= postfix
   where
     postfix value =
-      (do index <- between (symbol "[") (symbol "]") exprP
+      (do index <- between (symbol "[") (symbol "]") (exprP dialect)
           postfix (Index value index))
       <|> (symbol "." *> keyword "length" *> postfix (Length value))
       <|> pure value
 
-atomP :: Parser Expr
-atomP = Const <$> integer <|> StringLiteral <$> stringLiteralP
+atomP :: Dialect -> Parser Expr
+atomP dialect = Const <$> integer <|> StringLiteral <$> stringLiteralP
   <|> Const . ord <$> lexeme (between (char '\'') (char '\'') L.charLiteral)
-  <|> constructorP
-  <|> ArrayLiteral <$> between (symbol "[") (symbol "]") (exprP `sepBy` symbol ",")
-  <|> foldr (\item rest -> SExpression "cons" [item, rest]) (SExpression "nil" []) <$> between (symbol "{") (symbol "}") (exprP `sepBy` symbol ",")
-  <|> Var <$> identifier <|> parenthesized exprP
+  <|> constructorP dialect
+  <|> ArrayLiteral <$> between (symbol "[") (symbol "]") ((exprP dialect) `sepBy` symbol ",")
+  <|> foldr (\item rest -> SExpression "cons" [item, rest]) (SExpression "nil" []) <$> between (symbol "{") (symbol "}") ((exprP dialect) `sepBy` symbol ",")
+  <|> namedAtom <|> parenthesized (exprP dialect)
+  where
+    namedAtom = do
+      name <- identifier dialect
+      arguments <- if dialect == Scoped
+        then optional (parenthesized (exprP dialect `sepBy` symbol ","))
+        else pure Nothing
+      pure (maybe (Var name) (Call name) arguments)
 
-constructorP :: Parser Expr
-constructorP = do
+constructorP :: Dialect -> Parser Expr
+constructorP dialect = do
   name <- lexeme ((:) <$> satisfy isAsciiUpper <*> many (satisfy identifierContinue))
-  arguments <- optional (parenthesized (exprP `sepBy` symbol ","))
+  arguments <- optional (parenthesized ((exprP dialect) `sepBy` symbol ","))
   pure (SExpression name (fromMaybe [] arguments))
 
 stringLiteralP :: Parser String
@@ -232,12 +269,14 @@ stringLiteralP = lexeme $ do
     stringChar = satisfy (\c -> c /= '"' && c /= '\\' && c >= ' ')
       <|> (char '\\' *> anySingle)
 
-identifier :: Parser String
-identifier = lexeme $ try $ do
+identifier :: Dialect -> Parser String
+identifier dialect = lexeme $ try $ do
   first <- satisfy isAsciiLower
   rest <- many (satisfy identifierContinue)
   let name = first : rest
-  if name `elem` reservedWords then empty else pure name
+  if name `elem` reservedWords || (dialect == Scoped && name `elem` ["var", "fun", "return"])
+    then empty
+    else pure name
 
 reservedWords :: [String]
 reservedWords = ["read", "write", "if", "else", "elif", "while", "do", "for", "skip", "switch", "case"]

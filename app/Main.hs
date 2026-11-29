@@ -34,14 +34,14 @@ executeCommand command = case command of
   Version -> putStrLn ("sil-interpreter " ++ showVersion version)
   RunValues sourceFile inputValues
     | takeExtension sourceFile == ".sam" -> withMachine sourceFile $ runMachineInputAndPrint inputValues
-    | otherwise -> withProgram sourceFile $ \program ->
+    | otherwise -> withProgram parseInterpreterProgram sourceFile $ \program ->
         case runProgramInput inputValues program of
           Left runtimeError -> failWith (renderRuntimeError runtimeError)
           Right valuesWritten -> mapM_ (putStrLn . renderOutputValue) valuesWritten
   Run sourceFile inputValues
     | takeExtension sourceFile == ".sam" -> withMachine sourceFile $ \program ->
         runMachineAndPrint inputValues program
-    | otherwise -> withProgram sourceFile $ \program ->
+    | otherwise -> withProgram parseInterpreterProgram sourceFile $ \program ->
         case runProgramValues inputValues program of
           Left runtimeError -> failWith (renderRuntimeError runtimeError)
           Right valuesWritten -> mapM_ (putStrLn . renderOutputValue) valuesWritten
@@ -54,7 +54,7 @@ executeCommand command = case command of
     | otherwise -> withCompiledProgram sourceFile $ runMachineInputAndPrint inputValues
   Ast sourceFile _ | takeExtension sourceFile == ".sam" ->
     failWith "ast expects a .sil or .json file"
-  Ast sourceFile format -> withProgram sourceFile $ \program ->
+  Ast sourceFile format -> withProgram parseProgram sourceFile $ \program ->
     putStrLn $ case format of
         Compact -> programToJson program
         Pretty -> programToPrettyJson program
@@ -74,7 +74,7 @@ executeCommand command = case command of
         case Machine.validateMachine program of
           Left machineError -> failWith (renderMachineError machineError)
           Right () -> putStrLn (sourceFile ++ ": OK")
-    | otherwise -> withProgram sourceFile $ \_ ->
+    | otherwise -> withProgram parseInterpreterProgram sourceFile $ \_ ->
         putStrLn (sourceFile ++ ": OK")
 
 writeCompiled :: Maybe FilePath -> String -> IO ()
@@ -86,14 +86,14 @@ writeCompiled outputFile result = case outputFile of
       Left fileError -> failWith ("cannot write '" ++ path ++ "': " ++ show fileError)
       Right () -> pure ()
 
-withProgram :: FilePath -> (Program -> IO ()) -> IO ()
-withProgram sourceFile action = withSource sourceFile $ \source ->
-  case (if takeExtension sourceFile == ".json" then parseJsonProgram else parseProgram) source of
+withProgram :: (String -> Either ParseError Program) -> FilePath -> (Program -> IO ()) -> IO ()
+withProgram parseSil sourceFile action = withSource sourceFile $ \source ->
+  case (if takeExtension sourceFile == ".json" then parseJsonProgram else parseSil) source of
     Left parseError -> failWith (sourceFile ++ ": " ++ parseError)
     Right program -> action program
 
 withCompiledProgram :: FilePath -> (MachineProgram -> IO ()) -> IO ()
-withCompiledProgram sourceFile action = withProgram sourceFile $ \program ->
+withCompiledProgram sourceFile action = withProgram parseProgram sourceFile $ \program ->
   case compileProgramChecked program of
     Left message -> failWith message
     Right compiled -> action compiled
@@ -123,6 +123,15 @@ withSource sourceFile action = do
 renderRuntimeError :: StateError -> String
 renderRuntimeError runtimeError = case runtimeError of
   UndefinedVariable name -> "runtime error: undefined variable '" ++ name ++ "'"
+  UninitializedVariable name -> "runtime error: uninitialized variable '" ++ name ++ "'"
+  DuplicateBinding name -> "runtime error: duplicate declaration of '" ++ name ++ "'"
+  ExpectedVariable name -> "runtime error: '" ++ name ++ "' is a function, expected a variable"
+  ExpectedFunction name -> "runtime error: '" ++ name ++ "' is a variable, expected a function"
+  UndefinedFunction name -> "runtime error: undefined function '" ++ name ++ "'"
+  WrongArity name expected actual -> "runtime error: '" ++ name ++ "' expects "
+    ++ show expected ++ " arguments, got " ++ show actual
+  MissingReturnValue name -> "runtime error: '" ++ name ++ "' did not return a value"
+  ReturnOutsideFunction -> "runtime error: return outside a function"
   InputExhausted -> "runtime error: input exhausted"
   DivisionByZero -> "runtime error: division by zero"
   TypeError message -> "runtime error: " ++ message

@@ -494,6 +494,7 @@ compilerChecks = TestList
 tests :: Test
 tests = TestList
   [ TestLabel "environment" environmentChecks
+  , TestLabel "scoped interpreter" scopedInterpreterChecks
   , TestLabel "machine binding scopes" machineScopeChecks
   , TestLabel "compiled matching" compiledPatternChecks
   , TestLabel "pattern matching" patternChecks
@@ -512,6 +513,60 @@ tests = TestList
   , TestLabel "value operations and traversal" valueOperationChecks
   , TestLabel "stack depths" stackDepthChecks
   ]
+
+scopedInterpreterChecks :: Test
+scopedInterpreterChecks = TestList
+  [ runs "declarations, ordered initializers, and read" [8] [6, 8, 4, 5]
+      "{ var x, y = 4, z = y + 1; read(x); { var x = 6; write(x); } write(x); write(y); write(z); }"
+  , runs "forward calls and mutual recursion" [] [1, 0]
+      ("{ var result = even(6); fun even(n) { if (n == 0) return 1; return odd(n - 1); };"
+        ++ " fun odd(n) { if (n == 0) return 0; return even(n - 1); }; write(result); write(even(3)); }")
+  , runs "lexical lookup and mutation across calls in different scopes" [] [3, 100, 3, 99]
+      ("{ var x = 99; fun outer() { var x = 1; fun bump(n) { x += n; return x; };"
+        ++ " { var x = 100; write(bump(2)); write(x); } write(x); }; outer(); write(x); }")
+  , runs "arguments are evaluated in order and returned objects retain identity" [] [7, 12, 7]
+      ("{ var a = [0], order = 0; fun mark(n) { order = order * 10 + n; return n; };"
+        ++ " fun put(obj, i, j) { obj[0] = i + j + 4; return obj; };"
+        ++ " write(put(a, mark(1), mark(2))[0]); write(order); write(a[0]); }")
+  , runs "return escapes switch, block, and for before the step" [] [4]
+      ("{ fun find() { var i; for (i = 4; i < 5; i += 1 / 0) { switch (i) { case x -> return x: } }"
+        ++ " return 0; }; write(find()); }")
+  , runs "bare return escapes do-while before the condition" [] [6]
+      "{ fun stop() { do { return; } while (1 / 0); }; stop() write(6); }"
+  , runs "call statements are accepted in the for header" [] [0, 1]
+      "{ var x; fun start() { x = 0; }; fun step() { x += 1; }; for (start(); x < 2; step()) write(x); }"
+  , runs "return preserves cons and accepts a trailing colon" [] [1]
+      "{ fun list() { return 3 : {}: }; write(list() == {3}); }"
+  , fails "assignment needs a declaration" (UndefinedVariable "x") "{ x = 2; }"
+  , fails "read needs a declaration before checking input" (UndefinedVariable "x") "{ read(x); }"
+  , fails "uninitialized variable in compound assignment" (UninitializedVariable "x") "{ var x; x += 1; }"
+  , fails "a reserved local hides an outer value in its initializer" (UninitializedVariable "x")
+      "{ var x = 5; { var x = x; write(x); } }"
+  , fails "a local does not escape its block" (UndefinedVariable "x") "{ { var x = 1; skip; } write(x); }"
+  , fails "a function cannot see the caller's locals" (UndefinedVariable "x")
+      "{ fun f() { return x; }; { var x = 1; write(f()); } }"
+  , fails "a variable and function in the same scope collide" (DuplicateBinding "f")
+      "{ var f; fun f() { skip; }; skip; }"
+  , fails "duplicate parameters are detected at declaration" (DuplicateBinding "x")
+      "{ fun f(x, x) { skip; }; skip; }"
+  , fails "a variable shadows an enclosing function" (ExpectedFunction "f")
+      "{ fun f() { skip; }; { var f; f(); } }"
+  , fails "a function shadows an enclosing variable" (ExpectedVariable "f")
+      "{ var f = 1; { fun f() { skip; }; f = 2; } }"
+  , fails "unbound function" (UndefinedFunction "f") "{ f(); }"
+  , fails "wrong number of arguments" (WrongArity "f" 1 0) "{ fun f(x) { skip; }; f(); }"
+  , fails "fallthrough provides no expression value" (MissingReturnValue "f")
+      "{ fun f() { skip; }; write(f()); }"
+  , fails "top-level return" ReturnOutsideFunction "{ { return 1 / 0; } }"
+  , TestList [mkBool ("invalid scope syntax: " ++ source) (isLeft (parseInterpreterProgram source))
+      | source <- ["{ var x; }", "{ skip; var x; }", "{ fun f() { skip; } f(); }", "{ var return; skip; }"]]
+  , mkBool "compiled API rejects nested interpreter-only nodes"
+      (isLeft (compileProgramChecked (Program [Write (ArrayLiteral [Call "f" []])])))
+  ]
+  where
+    parseScoped source = either (error . ("parse failed: " ++)) id (parseInterpreterProgram source)
+    runs label inputs expected source = mkEq label (Right expected) (runProgram inputs (parseScoped source))
+    fails label expected source = mkEq label (Left expected) (runProgram [] (parseScoped source))
 
 valueOperationChecks :: Test
 valueOperationChecks = TestList
