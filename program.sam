@@ -1,187 +1,189 @@
-                                READ                            --   1
-                                ST smth                         --   0
-                                STRING "["                      --   1
-                                ST buf                          --   0
-                                LD smth                         --   1
-                                ARRAY 1                         --   1
-                                CONST 0                         --   2
-                                ARRAY 2                         --   1
-                                SEXP "nil", 0                   --   2
-                                SEXP "cons", 2                  --   1
-                                ST stack                        --   0
-                                JMP L_while_cond_1              --   0
-L_while_cody_0:                 LD stack                        --   1
-                                SCOPE                           --   1
-                                ST $match_2                     --   0
-                                ENTER                           --   0
-                                LD $match_2                     --   1
-                                PATT TAG "cons", 2              --   1
-                                JZ L_match_no_3                 --   0
-                                LD $match_2                     --   1
-                                CONST 0                         --   2
-                                ELEM                            --   1
-                                PATT #array                     --   1
-                                JZ L_match_no_4                 --   0
-                                LD $match_2                     --   1
-                                CONST 0                         --   2
-                                ELEM                            --   1
-                                LENGTH                          --   1
-                                CONST 2                         --   2
-                                BINOP "=="                      --   1
-                                JZ L_match_no_4                 --   0
-                                JMP L_match_branch_2_0          --   0
-L_match_no_4:                   MF                              --   0
-L_match_no_3:                   MF                              --   0
-L_match_branch_2_0:             SCOPE                           --   0
-                                LD $match_2                     --   1
-                                CONST 0                         --   2
-                                ELEM                            --   1
-                                CONST 0                         --   2
-                                ELEM                            --   1
-                                ST vector                       --   0
-                                LD $match_2                     --   1
-                                CONST 0                         --   2
-                                ELEM                            --   1
-                                CONST 1                         --   2
-                                ELEM                            --   1
-                                ST pos                          --   0
-                                LD $match_2                     --   1
-                                CONST 1                         --   2
-                                ELEM                            --   1
-                                ST tl                           --   0
-                                ENTER                           --   0
-                                LD pos                          --   1
-                                LD vector                       --   2
-                                LENGTH                          --   2
-                                BINOP ">="                      --   1
-                                JZ L_else_11                    --   0
-                                LD buf                          --   1
-                                STRING "]"                      --   2
-                                BINOP "+"                       --   1
-                                ST buf                          --   0
-                                LD tl                           --   1
-                                ST stack                        --   0
-                                JMP L_match_end_2               --   0
-L_else_11:                      LD pos                          --   1
-                                LD vector                       --   2
-                                LENGTH                          --   2
-                                BINOP "<"                       --   1
-                                LD pos                          --   2
-                                CONST 0                         --   3
-                                BINOP ">"                       --   2
-                                BINOP "&&"                      --   1
-                                JZ L_end_5                      --   0
-                                LD buf                          --   1
-                                STRING ", "                     --   2
-                                BINOP "+"                       --   1
-                                ST buf                          --   0
-L_end_5:                        LD vector                       --   1
-                                LD pos                          --   2
-                                ELEM                            --   1
-                                ST current                      --   0
-                                LD pos                          --   1
-                                CONST 1                         --   2
-                                BINOP "+"                       --   1
-                                ST pos                          --   0
-                                LD current                      --   1
-                                SCOPE                           --   1
-                                ST $match_6                     --   0
-                                ENTER                           --   0
-                                LD $match_6                     --   1
-                                PATT #int                       --   1
-                                JZ L_match_no_7                 --   0
-                                JMP L_match_branch_6_0          --   0
-L_match_no_7:                   LD $match_6                     --   1
-                                PATT #string                    --   1
-                                JZ L_match_no_8                 --   0
-                                JMP L_match_branch_6_1          --   0
-L_match_no_8:                   LD $match_6                     --   1
-                                PATT #array                     --   1
-                                JZ L_match_no_9                 --   0
-                                JMP L_match_branch_6_2          --   0
-L_match_no_9:                   LD $match_6                     --   1
-                                PATT #sexp                      --   1
-                                JZ L_match_no_10                --   0
-                                JMP L_match_branch_6_3          --   0
-L_match_no_10:                  MF                              --   0
-L_match_branch_6_0:             SCOPE                           --   0
-                                LD $match_6                     --   1
-                                ST x                            --   0
-                                ENTER                           --   0
-                                LD buf                          --   1
-                                LD x                            --   2
-                                BINOP "+"                       --   1
-                                ST buf                          --   0
-                                LD vector                       --   1
-                                LD pos                          --   2
-                                ARRAY 2                         --   1
-                                LD tl                           --   2
-                                SEXP "cons", 2                  --   1
-                                ST stack                        --   0
-                                JMP L_match_end_6               --   0
-L_match_branch_6_1:             SCOPE                           --   0
-                                LD $match_6                     --   1
-                                ST s                            --   0
-                                ENTER                           --   0
-                                LD buf                          --   1
-                                LD s                            --   2
-                                BINOP "+"                       --   1
-                                ST buf                          --   0
-                                LD vector                       --   1
-                                LD pos                          --   2
-                                ARRAY 2                         --   1
-                                LD tl                           --   2
-                                SEXP "cons", 2                  --   1
-                                ST stack                        --   0
-                                JMP L_match_end_6               --   0
-L_match_branch_6_2:             SCOPE                           --   0
-                                LD $match_6                     --   1
-                                ST a                            --   0
-                                ENTER                           --   0
-                                LD buf                          --   1
-                                STRING "array ["                --   2
-                                BINOP "+"                       --   1
-                                ST buf                          --   0
-                                LD a                            --   1
-                                CONST 0                         --   2
-                                ARRAY 2                         --   1
-                                LD vector                       --   2
-                                LD pos                          --   3
-                                ARRAY 2                         --   2
-                                LD tl                           --   3
-                                SEXP "cons", 2                  --   2
-                                SEXP "cons", 2                  --   1
-                                ST stack                        --   0
-                                JMP L_match_end_6               --   0
-L_match_branch_6_3:             SCOPE                           --   0
-                                LD $match_6                     --   1
-                                ST s                            --   0
-                                ENTER                           --   0
-                                LD buf                          --   1
-                                STRING "sexp ["                 --   2
-                                BINOP "+"                       --   1
-                                ST buf                          --   0
-                                LD s                            --   1
-                                CONST 0                         --   2
-                                ARRAY 2                         --   1
-                                LD vector                       --   2
-                                LD pos                          --   3
-                                ARRAY 2                         --   2
-                                LD tl                           --   3
-                                SEXP "cons", 2                  --   2
-                                SEXP "cons", 2                  --   1
-                                ST stack                        --   0
-                                JMP L_match_end_6               --   0
-L_match_end_6:                  LEAVE                           --   0
-                                LEAVE                           --   0
-                                JMP L_match_end_2               --   0
-                                JMP L_match_end_2               -- unreachable
-L_match_end_2:                  LEAVE                           --   0
-                                LEAVE                           --   0
-                                JMP L_while_cond_1              --   0
-L_while_cond_1:                 LD stack                        --   1
-                                SEXP "nil", 0                   --   2
-                                BINOP "!="                      --   1
-                                JNZ L_while_cody_0              --   0
-                                LD buf                          --   1
-                                WRITE                           --   0
+[
+  {"BEGIN": [0, 9]},
+  "READ",
+  {"ST": ["Glob", "smth"]},
+  {"STRING": "["},
+  {"ST": ["Glob", "buf"]},
+  {"LD": ["Glob", "smth"]},
+  {"ARRAY": 1},
+  {"CONST": 0},
+  {"ARRAY": 2},
+  {"SEXP": ["nil", 0]},
+  {"SEXP": ["cons", 2]},
+  {"ST": ["Glob", "stack"]},
+  {"JMP": "L_test_1"},
+  {"LABEL": "L_loop_0"},
+  {"LD": ["Glob", "stack"]},
+  {"ST": ["Loc", 0]},
+  {"LD": ["Loc", 0]},
+  {"PATT": ["Tag", "cons", 2]},
+  {"JZ": "L_match_no_4"},
+  {"LD": ["Loc", 0]},
+  {"CONST": 0},
+  "ELEM",
+  {"PATT": "#array"},
+  {"JZ": "L_match_no_5"},
+  {"LD": ["Loc", 0]},
+  {"CONST": 0},
+  "ELEM",
+  "LENGTH",
+  {"CONST": 2},
+  {"BINOP": "=="},
+  {"JZ": "L_match_no_5"},
+  {"JMP": "L_match_branch_3"},
+  {"LABEL": "L_match_no_5"},
+  "MF",
+  {"LABEL": "L_match_no_4"},
+  "MF",
+  {"LABEL": "L_match_branch_3"},
+  {"LD": ["Loc", 0]},
+  {"CONST": 0},
+  "ELEM",
+  {"CONST": 0},
+  "ELEM",
+  {"ST": ["Loc", 1]},
+  {"LD": ["Loc", 0]},
+  {"CONST": 0},
+  "ELEM",
+  {"CONST": 1},
+  "ELEM",
+  {"ST": ["Loc", 2]},
+  {"LD": ["Loc", 0]},
+  {"CONST": 1},
+  "ELEM",
+  {"ST": ["Loc", 3]},
+  {"LD": ["Loc", 2]},
+  {"LD": ["Loc", 1]},
+  "LENGTH",
+  {"BINOP": ">="},
+  {"JZ": "L_else_6"},
+  {"LD": ["Glob", "buf"]},
+  {"STRING": "]"},
+  {"BINOP": "+"},
+  {"ST": ["Glob", "buf"]},
+  {"LD": ["Loc", 3]},
+  {"ST": ["Glob", "stack"]},
+  {"JMP": "L_endif_7"},
+  {"LABEL": "L_else_6"},
+  {"LD": ["Loc", 2]},
+  {"LD": ["Loc", 1]},
+  "LENGTH",
+  {"BINOP": "<"},
+  {"LD": ["Loc", 2]},
+  {"CONST": 0},
+  {"BINOP": ">"},
+  {"BINOP": "&&"},
+  {"JZ": "L_else_8"},
+  {"LD": ["Glob", "buf"]},
+  {"STRING": ", "},
+  {"BINOP": "+"},
+  {"ST": ["Glob", "buf"]},
+  {"LABEL": "L_else_8"},
+  {"LD": ["Loc", 1]},
+  {"LD": ["Loc", 2]},
+  "ELEM",
+  {"ST": ["Glob", "current"]},
+  {"LD": ["Loc", 2]},
+  {"CONST": 1},
+  {"BINOP": "+"},
+  {"ST": ["Loc", 2]},
+  {"LD": ["Glob", "current"]},
+  {"ST": ["Loc", 4]},
+  {"LD": ["Loc", 4]},
+  {"PATT": "#int"},
+  {"JZ": "L_match_no_14"},
+  {"JMP": "L_match_branch_10"},
+  {"LABEL": "L_match_no_14"},
+  {"LD": ["Loc", 4]},
+  {"PATT": "#string"},
+  {"JZ": "L_match_no_15"},
+  {"JMP": "L_match_branch_11"},
+  {"LABEL": "L_match_no_15"},
+  {"LD": ["Loc", 4]},
+  {"PATT": "#array"},
+  {"JZ": "L_match_no_16"},
+  {"JMP": "L_match_branch_12"},
+  {"LABEL": "L_match_no_16"},
+  {"LD": ["Loc", 4]},
+  {"PATT": "#sexp"},
+  {"JZ": "L_match_no_17"},
+  {"JMP": "L_match_branch_13"},
+  {"LABEL": "L_match_no_17"},
+  "MF",
+  {"LABEL": "L_match_branch_10"},
+  {"LD": ["Loc", 4]},
+  {"ST": ["Loc", 5]},
+  {"LD": ["Glob", "buf"]},
+  {"LD": ["Loc", 5]},
+  {"BINOP": "+"},
+  {"ST": ["Glob", "buf"]},
+  {"LD": ["Loc", 1]},
+  {"LD": ["Loc", 2]},
+  {"ARRAY": 2},
+  {"LD": ["Loc", 3]},
+  {"SEXP": ["cons", 2]},
+  {"ST": ["Glob", "stack"]},
+  {"JMP": "L_match_end_9"},
+  {"LABEL": "L_match_branch_11"},
+  {"LD": ["Loc", 4]},
+  {"ST": ["Loc", 6]},
+  {"LD": ["Glob", "buf"]},
+  {"LD": ["Loc", 6]},
+  {"BINOP": "+"},
+  {"ST": ["Glob", "buf"]},
+  {"LD": ["Loc", 1]},
+  {"LD": ["Loc", 2]},
+  {"ARRAY": 2},
+  {"LD": ["Loc", 3]},
+  {"SEXP": ["cons", 2]},
+  {"ST": ["Glob", "stack"]},
+  {"JMP": "L_match_end_9"},
+  {"LABEL": "L_match_branch_12"},
+  {"LD": ["Loc", 4]},
+  {"ST": ["Loc", 7]},
+  {"LD": ["Glob", "buf"]},
+  {"STRING": "array ["},
+  {"BINOP": "+"},
+  {"ST": ["Glob", "buf"]},
+  {"LD": ["Loc", 7]},
+  {"CONST": 0},
+  {"ARRAY": 2},
+  {"LD": ["Loc", 1]},
+  {"LD": ["Loc", 2]},
+  {"ARRAY": 2},
+  {"LD": ["Loc", 3]},
+  {"SEXP": ["cons", 2]},
+  {"SEXP": ["cons", 2]},
+  {"ST": ["Glob", "stack"]},
+  {"JMP": "L_match_end_9"},
+  {"LABEL": "L_match_branch_13"},
+  {"LD": ["Loc", 4]},
+  {"ST": ["Loc", 8]},
+  {"LD": ["Glob", "buf"]},
+  {"STRING": "sexp ["},
+  {"BINOP": "+"},
+  {"ST": ["Glob", "buf"]},
+  {"LD": ["Loc", 8]},
+  {"CONST": 0},
+  {"ARRAY": 2},
+  {"LD": ["Loc", 1]},
+  {"LD": ["Loc", 2]},
+  {"ARRAY": 2},
+  {"LD": ["Loc", 3]},
+  {"SEXP": ["cons", 2]},
+  {"SEXP": ["cons", 2]},
+  {"ST": ["Glob", "stack"]},
+  {"JMP": "L_match_end_9"},
+  {"LABEL": "L_match_end_9"},
+  {"LABEL": "L_endif_7"},
+  {"JMP": "L_match_end_2"},
+  {"LABEL": "L_match_end_2"},
+  {"LABEL": "L_test_1"},
+  {"LD": ["Glob", "stack"]},
+  {"SEXP": ["nil", 0]},
+  {"BINOP": "!="},
+  {"JNZ": "L_loop_0"},
+  {"LD": ["Glob", "buf"]},
+  "WRITE",
+  "END"
+]

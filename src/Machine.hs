@@ -1,6 +1,7 @@
 module Machine
   ( MachineProgram (..)
   , Instruction (..)
+  , Location (..)
   , PatternTest (..)
   ) where
 
@@ -9,11 +10,17 @@ import AST (BinOp, PatternType)
 newtype MachineProgram = MachineProgram [Instruction]
   deriving (Eq, Show)
 
+data Location = Loc Int | Arg Int | Glob String
+  deriving (Eq, Show)
+
 data Instruction
   = ReadInput
   | WriteOutput
-  | LoadVar String
-  | StoreVar String
+  | LoadVar Location
+  | StoreVar Location
+  | Call String
+  | Begin Int Int
+  | End
   | PrepareScope
   | EnterScope
   | LeaveScope

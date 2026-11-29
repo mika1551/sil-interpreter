@@ -407,52 +407,45 @@ successful test and a default matrix for a failed test. Array and constructor
 specialization expands their children into columns. Wildcards and compatible
 type patterns participate in each applicable specialization, preserving branch
 priority. Common constructor tests are shared; each branch body is emitted once.
-Only successful matches install bindings, in the same order as the direct
-interpreter. Each selected branch enters a machine binding scope; bindings use
-source variable names. All successful paths leave that scope before continuing
-after the switch. Nested switches enter nested scopes, including when the
-compiler reuses a surrounding loop or conditional continuation.
+Only successful matches store pattern bindings, in the same order as the direct
+interpreter. The compiler assigns local slots to each scrutinee and branch
+binding. It resolves uses within the branch to those slots, so nested switches
+can shadow an outer binding and the enclosing code keeps its own locations.
 
 SAM uses the primitive instructions from `examples/abstract_machine.txt`.
 The `.sam` file format remains a JSON instruction array:
 
 | JSON instruction | Stack effect and behavior |
 | --- | --- |
+| `{"LD":["Glob","x"]}` | Push the value at the location. |
+| `{"ST":["Loc",0]}` | Pop a value and store it at the location. |
 | `{"PATT":"#int"}` | Consume one value; push integer `1` if its type matches, otherwise `0`. Types are `#int`, `#array`, `#string`, and `#sexp`. |
 | `{"PATT":["Tag","Pair",2]}` | Consume one value; push `1` for an S-expression with this exact name and arity, otherwise `0`. Arity must be nonnegative. |
 | `"DUP"` | Duplicate the top value. Objects retain their reference identity. |
 | `"DROP"` | Discard the top value. |
-| `"SCOPE"` | Open an empty binding scope for construction; leave the value stack unchanged. |
-| `"ENTER"` | Finish construction of the current scope and begin ordinary execution; leave the value stack unchanged. |
-| `"LEAVE"` | Remove the entered scope and restore outer bindings; leave the value stack unchanged. |
+| `"SCOPE"` | Open a scope marker. |
+| `"ENTER"` | Mark the current scope as entered. |
+| `"LEAVE"` | Close the entered scope marker. |
 | `"MF"` | Stop with `NoMatchingPattern` (`no matching switch case` in the CLI). This instruction occurs in the target compiler's output although it is omitted from the description. |
 
-Between `SCOPE` and `ENTER`, `ST` defines or replaces a binding in the current
-scope, shadowing an outer name. After `ENTER`, `ST` updates the nearest existing
-binding. A new ordinary variable is introduced outside binding scopes, so it
-persists after the switch. The existing scope-map environment and its
-`BindingScope`/`VariableScope` distinction still control variable ownership.
+Locations are `["Glob",name]`, `["Loc",index]`, and `["Arg",index]`. Local and
+argument indices are zero-based. Scope markers preserve the operand stack and
+the values stored at explicit locations.
 
 For example, this SAM program outputs `2` and then `10`:
 
 ```json
 [
-  {"CONST":10}, {"ST":"x"},
-  "SCOPE", {"CONST":1}, {"ST":"x"}, "ENTER",
-  {"CONST":2}, {"ST":"x"}, {"LD":"x"}, "WRITE",
-  "LEAVE", {"LD":"x"}, "WRITE"
+  {"BEGIN":[0,1]},
+  {"CONST":10}, {"ST":["Glob","x"]},
+  {"CONST":2}, {"ST":["Loc",0]}, {"LD":["Loc",0]}, "WRITE",
+  {"LD":["Glob","x"]}, "WRITE", "END"
 ]
 ```
 
 Scope construction must finish before another scope is opened. `ENTER` without
 a scope under construction, `LEAVE` without an entered scope, and reaching the
-end of a program with an unclosed scope report type errors. Leaving a scope
-does not undo changes to shared heap objects.
-
-The compiler saves each switch's scrutinee in its own binding scope, then
-constructs a second scope for the selected branch. Both scopes are removed
-before continuing. Failed cases install no bindings. Pattern-matrix test sharing
-is retained; emitted instruction sequences need not match the target compiler.
+end of a program with an unclosed scope report type errors.
 
 `PATT` returns `0` for incompatible types. String literal patterns use a string
 type check followed by `STRING` and `BINOP ==`; string `==` and `!=` compare

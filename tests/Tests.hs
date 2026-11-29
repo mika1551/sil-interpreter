@@ -354,7 +354,7 @@ machineChecks = TestList
   [ mkEq "empty machine program" (Right []) (MI.runMachine [] (M.MachineProgram []))
   , mkEq "machine read, store, load, and write" (Right [12])
       (MI.runMachine [12] (M.MachineProgram
-        [M.ReadInput, M.StoreVar "x", M.LoadVar "x", M.WriteOutput]))
+        [M.ReadInput, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x"), M.WriteOutput]))
   , mkEq "machine preserves binary operand order" (Right [6])
       (MI.runMachine [] (M.MachineProgram
         [M.PushConst 8, M.PushConst 2, M.ApplyBinOp Sub, M.WriteOutput]))
@@ -369,15 +369,15 @@ machineChecks = TestList
         ]))
   , mkEq "nonzero branch runs loop" (Right [3, 2, 1])
       (MI.runMachine [] (M.MachineProgram
-        [ M.PushConst 3, M.StoreVar "x", M.DefineLabel "loop"
-        , M.LoadVar "x", M.WriteOutput, M.LoadVar "x", M.PushConst 1
-        , M.ApplyBinOp Sub, M.StoreVar "x", M.LoadVar "x"
+        [ M.PushConst 3, M.StoreVar (M.Glob "x"), M.DefineLabel "loop"
+        , M.LoadVar (M.Glob "x"), M.WriteOutput, M.LoadVar (M.Glob "x"), M.PushConst 1
+        , M.ApplyBinOp Sub, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x")
         , M.JumpIfNonZero "loop"
         ]))
   , mkEq "machine stack underflow" (Left (MI.StackUnderflow 0))
       (MI.runMachine [] (M.MachineProgram [M.WriteOutput]))
   , mkEq "machine undefined variable" (Left (MI.UndefinedVariable "x"))
-      (MI.runMachine [] (M.MachineProgram [M.LoadVar "x"]))
+      (MI.runMachine [] (M.MachineProgram [M.LoadVar (M.Glob "x")]))
   , mkEq "machine input exhausted" (Left MI.InputExhausted)
       (MI.runMachine [] (M.MachineProgram [M.ReadInput]))
   , mkEq "machine division by zero" (Left MI.DivisionByZero)
@@ -404,20 +404,22 @@ machineParserChecks = TestList
   [ mkEq "parse empty machine program" (Right (M.MachineProgram [])) (parseMachine "[]")
   , mkEq "parse every machine instruction"
       (Right (M.MachineProgram
-        [ M.ReadInput, M.WriteOutput, M.LoadVar "x", M.StoreVar "x"
+        [ M.ReadInput, M.WriteOutput, M.LoadVar (M.Glob "x"), M.StoreVar (M.Glob "x")
         , M.PushConst (-2), M.ApplyBinOp Add, M.DefineLabel "end"
         , M.Jump "end", M.JumpIfZero "end", M.JumpIfNonZero "end"
         ]))
-      (parseMachine "[\"READ\",\"WRITE\",{\"LD\":\"x\"},{\"ST\":\"x\"},{\"CONST\":-2},{\"BINOP\":\"+\"},{\"LABEL\":\"end\"},{\"JMP\":\"end\"},{\"JZ\":\"end\"},{\"JNZ\":\"end\"}]")
+      (parseMachine "[\"READ\",\"WRITE\",{\"LD\":[\"Glob\",\"x\"]},{\"ST\":[\"Glob\",\"x\"]},{\"CONST\":-2},{\"BINOP\":\"+\"},{\"LABEL\":\"end\"},{\"JMP\":\"end\"},{\"JZ\":\"end\"},{\"JNZ\":\"end\"}]")
   , mkEq "parsed machine program executes" (Right [9])
-      (case parseMachine "[\"READ\",{\"ST\":\"x\"},{\"LD\":\"x\"},\"WRITE\"]" of
+      (case parseMachine "[\"READ\",{\"ST\":[\"Glob\",\"x\"]},{\"LD\":[\"Glob\",\"x\"]},\"WRITE\"]" of
         Left err -> error err
         Right program -> MI.runMachine [9] program)
   , mkBool "reject non-array machine root" (isLeft (parseMachine "{\"CONST\":1}"))
   , mkBool "reject unknown machine instruction" (isLeft (parseMachine "[\"PUSH\"]"))
+  , mkBool "reject string operands for LD and ST"
+      (all (isLeft . parseMachine) ["[{\"LD\":\"x\"}]", "[{\"ST\":\"x\"}]"])
   , mkBool "reject missing machine operand" (isLeft (parseMachine "[\"LD\"]"))
-  , mkBool "reject extra instruction fields" (isLeft (parseMachine "[{\"LD\":\"x\",\"ST\":\"y\"}]"))
-  , mkBool "reject duplicate instruction fields" (isLeft (parseMachine "[{\"LD\":\"x\",\"LD\":\"y\"}]"))
+  , mkBool "reject extra instruction fields" (isLeft (parseMachine "[{\"LD\":[\"Glob\",\"x\"],\"ST\":[\"Glob\",\"y\"]}]"))
+  , mkBool "reject duplicate instruction fields" (isLeft (parseMachine "[{\"LD\":[\"Glob\",\"x\"],\"LD\":[\"Glob\",\"y\"]}]"))
   , mkBool "reject unknown machine operator" (isLeft (parseMachine "[{\"BINOP\":\"^\"}]"))
   , mkBool "reject incorrect machine operand type" (isLeft (parseMachine "[{\"JMP\":3}]"))
   , mkBool "reject fractional machine constant" (isLeft (parseMachine "[{\"CONST\":1.5}]"))
@@ -446,13 +448,13 @@ compilerChecks = TestList
         (Program [If (Bin Div (Const 1) (Const 0)) Skip (Just Skip)])))
   , mkEq "nested if uses its loop continuation"
       (M.MachineProgram [M.Jump "L_while_cond_1", M.DefineLabel "L_while_cody_0",
-                         M.LoadVar "y", M.JumpIfZero "L_while_cond_1",
+                         M.LoadVar (M.Glob "y"), M.JumpIfZero "L_while_cond_1",
                          M.PushConst 1, M.WriteOutput, M.DefineLabel "L_while_cond_1",
-                         M.LoadVar "x", M.JumpIfNonZero "L_while_cody_0"])
+                         M.LoadVar (M.Glob "x"), M.JumpIfNonZero "L_while_cody_0"])
       (compileProgram (Program [While (Var "x") (If (Var "y") (Write (Const 1)) Nothing)]))
   , mkEq "straight-line compilation follows stack operand order"
-      (M.MachineProgram [M.ReadInput, M.StoreVar "x", M.LoadVar "x", M.PushConst 2,
-                         M.ApplyBinOp Sub, M.StoreVar "x", M.LoadVar "x", M.WriteOutput])
+      (M.MachineProgram [M.ReadInput, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x"), M.PushConst 2,
+                         M.ApplyBinOp Sub, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x"), M.WriteOutput])
       (compileProgram (parseOK "{ read(x); x -= 2; write(x); }"))
   , mkEq "compiled instructions round-trip through SAM JSON"
       (Right (compileProgram (parseOK "{ if (1) write(2); else write(3); }")))
@@ -495,6 +497,7 @@ tests :: Test
 tests = TestList
   [ TestLabel "environment" environmentChecks
   , TestLabel "scoped interpreter" scopedInterpreterChecks
+  , TestLabel "scoped stack machine" scopedMachineChecks
   , TestLabel "machine binding scopes" machineScopeChecks
   , TestLabel "compiled matching" compiledPatternChecks
   , TestLabel "pattern matching" patternChecks
@@ -560,13 +563,56 @@ scopedInterpreterChecks = TestList
   , fails "top-level return" ReturnOutsideFunction "{ { return 1 / 0; } }"
   , TestList [mkBool ("invalid scope syntax: " ++ source) (isLeft (parseInterpreterProgram source))
       | source <- ["{ var x; }", "{ skip; var x; }", "{ fun f() { skip; } f(); }", "{ var return; skip; }"]]
-  , mkBool "compiled API rejects nested interpreter-only nodes"
+  , mkBool "compiled API rejects an undefined call nested in an expression"
       (isLeft (compileProgramChecked (Program [Write (ArrayLiteral [Call "f" []])])))
   ]
   where
     parseScoped source = either (error . ("parse failed: " ++)) id (parseInterpreterProgram source)
     runs label inputs expected source = mkEq label (Right expected) (runProgram inputs (parseScoped source))
     fails label expected source = mkEq label (Left expected) (runProgram [] (parseScoped source))
+
+scopedMachineChecks :: Test
+scopedMachineChecks = TestList
+  [ runs "block declarations reset on every loop entry" [0]
+      ("{ var i = 0; while (i < 2) { var x;"
+        ++ " if (i == 0) { x = 41; } else { write(x); } i = i + 1; } }")
+  , runs "arguments evaluate left to right and bind first argument from top" [107, 12]
+      ("{ var order; fun mark(x) { order = order * 10 + x; return x; };"
+        ++ " fun diff(x, y) { x += 8; return x - y; };"
+        ++ " write(100 + diff(mark(1), mark(2))); write(order); }")
+  , runs "recursive calls restore local and argument slots" [24]
+      ("{ fun fact(n) { var saved = n; if (n == 0) return 1;"
+        ++ " return fact(n - 1) * saved; }; write(fact(4)); }")
+  , runs "bare return and fallthrough supply zero" [0, 0]
+      "{ fun bare() { return; }; fun fall() { skip; }; bare(); write(bare()); write(fall()); }"
+  , runs "an early return leaves a switch and its enclosing loop" [4]
+      ("{ fun find() { var i; for (i = 4; i < 5; i += 1 / 0) {"
+        ++ " switch (i) { case x -> return x: } } return 0; }; write(find()); }")
+  , runs "nested functions can see globals despite an enclosing local" [99]
+      ("{ var x = 99; fun outer(x) { fun inner() { return x; }; return inner(); };"
+        ++ " write(outer(1)); }")
+  , mkEq "nested function cannot capture a local" (Left "undefined variable: x")
+      (compile "{ fun outer() { var x = 1; fun inner() { return x; }; return inner(); }; outer(); }")
+  , mkEq "source call arity is checked" (Left "f expects 1 arguments, got 0")
+      (compile "{ fun f(x) { return x; }; write(f()); }")
+  , mkEq "raw SAM takes the first argument from the top and keeps the caller stack" (Right [107])
+      (execute (M.MachineProgram
+        [ M.PushConst 100, M.PushConst 2, M.PushConst 9, M.Call "diff", M.ApplyBinOp Add, M.WriteOutput, M.End
+        , M.DefineLabel "diff", M.Begin 2 1, M.LoadVar (M.Arg 0), M.LoadVar (M.Arg 1)
+        , M.ApplyBinOp Sub, M.StoreVar (M.Loc 0), M.LoadVar (M.Loc 0), M.End
+        ]))
+  , mkBool "CALL target requires BEGIN"
+      (isLeft (MI.validateMachine (M.MachineProgram [M.Call "f", M.End, M.DefineLabel "f", M.End])))
+  , mkBool "callee cannot read below its operand stack boundary"
+      (isLeft (MI.runMachine [] (M.MachineProgram
+        [M.PushConst 99, M.Call "f", M.End, M.DefineLabel "f", M.Begin 0 0, M.DropTop, M.End])))
+  ]
+  where
+    compile source = parseInterpreterProgram source >>= compileProgramChecked
+    execute program = do
+      decoded <- parseMachine (machineToJson program)
+      either (Left . show) Right (MI.runMachine [] decoded)
+    runs name expected source = mkEq name (Right expected) (compile source >>= execute)
 
 valueOperationChecks :: Test
 valueOperationChecks = TestList
@@ -660,7 +706,7 @@ stackDepthChecks = TestList
   , TestList [mkEq ("underflow: " ++ show instruction)
       (Left (StackDepthUnderflow 0 required 0)) (analyze [instruction])
       | (instruction, required) <-
-          [(M.WriteOutput, 1), (M.StoreVar "x", 1), (M.MakeArray 2, 2), (M.MakeSExpression "X" 2, 2),
+          [(M.WriteOutput, 1), (M.StoreVar (M.Glob "x"), 1), (M.MakeArray 2, 2), (M.MakeSExpression "X" 2, 2),
            (M.LoadIndex, 2), (M.StoreIndex, 3), (M.MatchPattern (M.TypeTest IntType), 1),
            (M.DupTop, 1), (M.DropTop, 1), (M.ObjectLength, 1), (M.ApplyBinOp Add, 2)]]
   , mkEq "objects, predicates and scopes preserve the right depths"
@@ -777,11 +823,11 @@ sexpressionChecks = TestList
       (programToJson (Program [Write node]))
   , mkEq "compiled constructors match the supplied machine representation"
       (M.MachineProgram
-        [ M.PushConst 1, M.MakeSExpression "Nil" 0, M.MakeSExpression "Node" 2, M.StoreVar "x"
+        [ M.PushConst 1, M.MakeSExpression "Nil" 0, M.MakeSExpression "Node" 2, M.StoreVar (M.Glob "x")
         , M.PushConst 1, M.PushConst 2, M.PushConst 3, M.MakeSExpression "nil" 0
         , M.MakeSExpression "cons" 2, M.MakeSExpression "cons" 2, M.MakeSExpression "cons" 2
-        , M.StoreVar "xs", M.PushConst 0, M.LoadVar "xs", M.MakeSExpression "cons" 2
-        , M.StoreVar "ys", M.LoadVar "x", M.WriteOutput, M.LoadVar "ys", M.WriteOutput ])
+        , M.StoreVar (M.Glob "xs"), M.PushConst 0, M.LoadVar (M.Glob "xs"), M.MakeSExpression "cons" 2
+        , M.StoreVar (M.Glob "ys"), M.LoadVar (M.Glob "x"), M.WriteOutput, M.LoadVar (M.Glob "ys"), M.WriteOutput ])
       (compileProgram (parseOK source))
   , TestList [matching code result | (code, result) <-
       [ (source, ["Node(1, Nil)", "{0, 1, 2, 3}"])
@@ -837,11 +883,11 @@ sexpressionChecks = TestList
 taggedExprChecks :: Test
 taggedExprChecks = TestList
   [ mkEq "tagged expression: a plus one"
-      (Right (9, [M.LoadVar "a", M.PushConst 1, M.ApplyBinOp Add], 9))
+      (Right (9, [M.LoadVar (M.Glob "a"), M.PushConst 1, M.ApplyBinOp Add], 9))
       (runTagged "[2,\"+\",[1,\"a\"],[0,1]]" "[1,[\"a\",8],[0]]")
   , mkEq "tagged expression: direct and machine"
       (Right (19,
-        [ M.LoadVar "a", M.PushConst 5, M.ApplyBinOp Mul
+        [ M.LoadVar (M.Glob "a"), M.PushConst 5, M.ApplyBinOp Mul
         , M.PushConst 0, M.PushConst 1, M.ApplyBinOp Sub, M.ApplyBinOp Add
         ], 19))
       (runTagged
@@ -851,7 +897,7 @@ taggedExprChecks = TestList
       (Right (-1, [M.PushConst 0, M.PushConst 1, M.ApplyBinOp Sub], -1))
       (runTagged "[2,\"-\",[0,0],[0,1]]" "[0]")
   , mkEq "tagged expression: first state binding wins"
-      (Right (4, [M.LoadVar "a"], 4))
+      (Right (4, [M.LoadVar (M.Glob "a")], 4))
       (runTagged "[1,\"a\"]" "[1,[\"a\",4],[1,[\"a\",8],[0]]]")
   , mkBool "tagged expression: malformed tree rejected"
       (isLeft (runTagged "[2,\"+\",[0,1]]" "[0]"))
@@ -870,7 +916,7 @@ extendedCompilerChecks = TestList
   , TestList (map matchingFailure failureCases)
   , mkEq "extended instruction names and stack order"
       (Right [OutputString "ZB", OutputNumber 2, OutputNumber 7])
-      (parseMachine "[ {\"STRING\":\"AB\"}, {\"ST\":\"s\"}, {\"LD\":\"s\"}, {\"CONST\":0}, {\"CONST\":90}, \"SET\", {\"LD\":\"s\"}, \"WRITE\", {\"LD\":\"s\"}, \"LENGTH\", \"WRITE\", {\"CONST\":7}, {\"ARRAY\":1}, {\"CONST\":0}, \"ELEM\", \"WRITE\"]"
+      (parseMachine "[ {\"STRING\":\"AB\"}, {\"ST\":[\"Glob\",\"s\"]}, {\"LD\":[\"Glob\",\"s\"]}, {\"CONST\":0}, {\"CONST\":90}, \"SET\", {\"LD\":[\"Glob\",\"s\"]}, \"WRITE\", {\"LD\":[\"Glob\",\"s\"]}, \"LENGTH\", \"WRITE\", {\"CONST\":7}, {\"ARRAY\":1}, {\"CONST\":0}, \"ELEM\", \"WRITE\"]"
         >>= either (Left . show) Right . MI.runMachineInput [])
   , TestList [mkEq ("extended instruction underflow " ++ show instruction)
       (Left (MI.StackUnderflow 0)) (MI.runMachine [] (M.MachineProgram [instruction]))
@@ -1082,29 +1128,17 @@ compiledPatternChecks = TestList
 
 machineScopeChecks :: Test
 machineScopeChecks = TestList
-  [ mkEq "machine scopes restore bindings and preserve the value stack" (Right [3, 2, 4, 77, 1, 5])
+  [ mkEq "scope markers preserve the value stack and explicit locations" (Right [2, 77, 10])
       (MI.runMachine [] (M.MachineProgram
-        [ M.PushConst 1, M.StoreVar "x", M.PushConst 77, M.PrepareScope
-        , M.PushConst 2, M.StoreVar "x", M.EnterScope, M.PrepareScope
-        , M.PushConst 3, M.StoreVar "x", M.EnterScope, M.LoadVar "x", M.WriteOutput
-        , M.LeaveScope, M.LoadVar "x", M.WriteOutput
-        , M.PushConst 4, M.StoreVar "x", M.LoadVar "x", M.WriteOutput
-        , M.PushConst 5, M.StoreVar "y", M.LeaveScope, M.WriteOutput
-        , M.LoadVar "x", M.WriteOutput, M.LoadVar "y", M.WriteOutput ]))
-  , mkEq "ST during setup replaces the local definition" (Right [2, 9])
-      (MI.runMachine [] (M.MachineProgram
-        [ M.PushConst 9, M.StoreVar "x", M.PrepareScope, M.PushConst 1, M.StoreVar "x", M.PushConst 2
-        , M.StoreVar "x", M.EnterScope, M.LoadVar "x", M.WriteOutput, M.LeaveScope
-        , M.LoadVar "x", M.WriteOutput ]))
-  , mkEq "scope definitions disappear on exit" (Left (MI.UndefinedVariable "x"))
-      (MI.runMachine [] (M.MachineProgram
-        [M.PrepareScope, M.PushConst 1, M.StoreVar "x", M.EnterScope, M.LeaveScope, M.LoadVar "x"]))
+        [ M.Begin 0 1, M.PushConst 10, M.StoreVar (M.Glob "x"), M.PushConst 77, M.PrepareScope
+        , M.PushConst 2, M.StoreVar (M.Loc 0), M.EnterScope, M.LoadVar (M.Loc 0), M.WriteOutput
+        , M.LeaveScope, M.WriteOutput, M.LoadVar (M.Glob "x"), M.WriteOutput ]))
   , mkEq "cannot leave the global environment" (Left (MI.TypeError "LEAVE requires an entered scope"))
       (MI.runMachine [] (M.MachineProgram [M.LeaveScope]))
   , mkEq "ST stack underflow during setup" (Left (MI.StackUnderflow 1))
-      (MI.runMachine [] (M.MachineProgram [M.PrepareScope, M.StoreVar "x"]))
+      (MI.runMachine [] (M.MachineProgram [M.PrepareScope, M.StoreVar (M.Glob "x")]))
   , mkEq "scope instructions parse" (Right scopeProgram)
-      (parseMachine "[\"SCOPE\",{\"CONST\":1},{\"ST\":\"x\"},\"ENTER\",\"LEAVE\"]")
+      (parseMachine "[\"SCOPE\",{\"CONST\":1},{\"ST\":[\"Glob\",\"x\"]},\"ENTER\",\"LEAVE\"]")
   , mkEq "scope instructions serialize" (Right scopeProgram)
       (parseMachine (machineToJson scopeProgram))
   , TestList [mkBool ("reject malformed scope instruction: " ++ source) (isLeft (parseMachine source))
@@ -1123,4 +1157,4 @@ machineScopeChecks = TestList
       ]]
   ]
   where
-    scopeProgram = M.MachineProgram [M.PrepareScope, M.PushConst 1, M.StoreVar "x", M.EnterScope, M.LeaveScope]
+    scopeProgram = M.MachineProgram [M.PrepareScope, M.PushConst 1, M.StoreVar (M.Glob "x"), M.EnterScope, M.LeaveScope]

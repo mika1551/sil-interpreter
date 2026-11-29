@@ -93,10 +93,14 @@ withProgram parseSil sourceFile action = withSource sourceFile $ \source ->
     Right program -> action program
 
 withCompiledProgram :: FilePath -> (MachineProgram -> IO ()) -> IO ()
-withCompiledProgram sourceFile action = withProgram parseProgram sourceFile $ \program ->
+withCompiledProgram sourceFile action = withProgram parseCompilable sourceFile $ \program ->
   case compileProgramChecked program of
     Left message -> failWith message
     Right compiled -> action compiled
+  where
+    parseCompilable source = case parseProgram source of
+      Right program -> Right program
+      Left _ -> parseInterpreterProgram source
 
 withMachine :: FilePath -> (MachineProgram -> IO ()) -> IO ()
 withMachine sourceFile action = withSource sourceFile $ \source ->

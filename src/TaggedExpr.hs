@@ -13,7 +13,7 @@ import Data.Foldable (toList)
 import Data.Scientific (Scientific, toBoundedInteger)
 import qualified Data.Text as Text
 import Interpreter (StateError (..), runProgram)
-import Machine (Instruction (..), MachineProgram (..))
+import Machine (Instruction (..), Location (..), MachineProgram (..))
 import qualified MachineInterpreter as Machine
 import Operations (parseBinOpName)
 
@@ -67,7 +67,7 @@ evalCompiled state expression = do
   where
     instructions = concatMap initialize (reverse state)
       ++ compileExpr expression ++ [WriteOutput]
-    initialize (name, value) = [PushConst value, StoreVar name]
+    initialize (name, value) = [PushConst value, StoreVar (Glob name)]
 
 numericExpr :: Expr -> Bool
 numericExpr expression = case expression of

@@ -8,7 +8,8 @@ module Json
 import Data.Char (ord)
 import AST
 import Data.List (intercalate)
-import Machine (Instruction (..), MachineProgram (..), PatternTest (..))
+import Machine hiding (Call)
+import qualified Machine as M
 import Numeric (showHex)
 import Operations (binOpName)
 
@@ -37,13 +38,16 @@ instructionJson :: Instruction -> JsonValue
 instructionJson instruction = case instruction of
   ReadInput -> string "READ"
   WriteOutput -> string "WRITE"
-  LoadVar name -> object [("LD", string name)]
+  LoadVar location -> object [("LD", locationJson location)]
+  M.Call name -> object [("CALL", string name)]
+  Begin arguments locals -> object [("BEGIN", JsonArray [JsonNumber arguments, JsonNumber locals])]
+  End -> string "END"
   PrepareScope -> string "SCOPE"
   EnterScope -> string "ENTER"
   LeaveScope -> string "LEAVE"
   DupTop -> string "DUP"
   DropTop -> string "DROP"
-  StoreVar name -> object [("ST", string name)]
+  StoreVar location -> object [("ST", locationJson location)]
   PushConst value -> object [("CONST", JsonNumber value)]
   PushString text -> object [("STRING", string text)]
   MakeArray count -> object [("ARRAY", JsonNumber count)]
@@ -61,6 +65,12 @@ instructionJson instruction = case instruction of
   Jump name -> object [("JMP", string name)]
   JumpIfZero name -> object [("JZ", string name)]
   JumpIfNonZero name -> object [("JNZ", string name)]
+
+locationJson :: Location -> JsonValue
+locationJson location = JsonArray $ case location of
+  Glob name -> [string "Glob", string name]
+  Arg index -> [string "Arg", JsonNumber index]
+  Loc index -> [string "Loc", JsonNumber index]
 
 programJson :: Program -> JsonValue
 programJson (Program statements) = sequenceJson statements

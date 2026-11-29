@@ -12,7 +12,7 @@ import Data.Foldable (toList)
 import Data.Scientific (floatingOrInteger)
 import qualified Data.Text as Text
 import JsonValidation (validateJsonSyntax)
-import Machine (Instruction (..), MachineProgram (..), PatternTest (..))
+import Machine (Instruction (..), Location (..), MachineProgram (..), PatternTest (..))
 import Operations (parseBinOpName)
 
 parseMachine :: String -> Either String MachineProgram
@@ -37,6 +37,7 @@ parseAt (index, value) = case value of
   String "ELEM" -> Right LoadIndex
   String "SET" -> Right StoreIndex
   String "LENGTH" -> Right ObjectLength
+  String "END" -> Right End
   String name -> Left (path ++ ": unknown instruction " ++ show (Text.unpack name))
   Object fields -> case KeyMap.toList fields of
     [(key, operand)] -> parseObject (path ++ "." ++ Key.toString key) (Key.toString key) operand
@@ -48,8 +49,13 @@ parseAt (index, value) = case value of
 parseObject :: String -> String -> Value -> Either String Instruction
 parseObject path name operand = case name of
   "PATT" -> MatchPattern <$> parsePatternTest path operand
-  "LD" -> LoadVar <$> stringAt path operand
-  "ST" -> StoreVar <$> stringAt path operand
+  "LD" -> LoadVar <$> parseLocation path operand
+  "ST" -> StoreVar <$> parseLocation path operand
+  "CALL" -> Call <$> stringAt path operand
+  "BEGIN" -> case operand of
+    Array values | [arguments, locals] <- toList values ->
+      Begin <$> nonnegativeAt (path ++ "[0]") arguments <*> nonnegativeAt (path ++ "[1]") locals
+    _ -> Left (path ++ ": expected [argumentCount, localCount]")
   "CONST" -> PushConst <$> intAt path operand
   "STRING" -> PushString <$> stringAt path operand
   "ARRAY" -> do
@@ -78,6 +84,22 @@ parseObject path name operand = case name of
 stringAt :: String -> Value -> Either String String
 stringAt _ (String value) = Right (Text.unpack value)
 stringAt path _ = Left (path ++ ": expected a string")
+
+parseLocation :: String -> Value -> Either String Location
+parseLocation path operand = case operand of
+  Array values -> case toList values of
+    [String "Glob", name] -> Glob <$> stringAt (path ++ "[1]") name
+    [String "Loc", index] -> Loc <$> nonnegativeAt (path ++ "[1]") index
+    [String "Arg", index] -> Arg <$> nonnegativeAt (path ++ "[1]") index
+    _ -> invalid
+  _ -> invalid
+  where
+    invalid = Left (path ++ ": expected [locationKind, operand]")
+
+nonnegativeAt :: String -> Value -> Either String Int
+nonnegativeAt path value = do
+  n <- intAt path value
+  if n < 0 then Left (path ++ ": expected a nonnegative integer") else Right n
 
 intAt :: String -> Value -> Either String Int
 intAt path (Number value) = case floatingOrInteger value :: Either Double Integer of
