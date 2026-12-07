@@ -19,6 +19,7 @@ import System.Exit (exitFailure)
 import TaggedExpr (evalCompiled, runTagged)
 import StackDepth
 import Test.HUnit
+import X86 (machineToX86)
 
 main :: IO ()
 main = do
@@ -152,6 +153,10 @@ cliChecks = TestList
   , mkEq "parse machine check" (Right (Check "program.sam")) (parseCommand ["check", "program.sam"])
   , mkEq "parse compile to stdout" (Right (Compile "program.sil" Nothing)) (parseCommand ["compile", "program.sil"])
   , mkEq "parse compile to file" (Right (Compile "program.sil" (Just "program.sam"))) (parseCommand ["compile", "program.sil", "-o", "program.sam"])
+  , mkEq "parse x86-64 compilation" (Right (CompileAsm "program.sil" (Just "program.s")))
+      (parseCommand ["compile-asm", "program.sil", "-o", "program.s"])
+  , mkEq "parse x86-64 compilation from machine code" (Right (CompileAsm "program.sam" Nothing))
+      (parseCommand ["compile-asm", "program.sam"])
   , mkEq "parse help" (Right Help) (parseCommand ["--help"])
   , mkBool "parse invalid run option" (isLeft (parseCommand ["run", "program.sil", "--bogus"]))
   , mkBool "reject repeated machine flag" (isLeft (parseCommand ["run", "program.sil", "--machine", "--machine"]))
@@ -515,7 +520,42 @@ tests = TestList
   , TestLabel "S-expressions" sexpressionChecks
   , TestLabel "value operations and traversal" valueOperationChecks
   , TestLabel "stack depths" stackDepthChecks
+  , TestLabel "x86-64 assembly" x86Checks
   ]
+
+x86Checks :: Test
+x86Checks = TestList
+  [ mkEq "teacher example compiles to the expected machine instructions"
+      (Right (M.MachineProgram
+        [ M.PushConst 0, M.StoreVar (M.Glob "x")
+        , M.PushConst 0, M.StoreVar (M.Glob "y")
+        , M.PushConst 0, M.StoreVar (M.Glob "z")
+        , M.PushConst 3, M.StoreVar (M.Glob "x")
+        , M.PushConst 4, M.StoreVar (M.Glob "y")
+        , M.LoadVar (M.Glob "x"), M.LoadVar (M.Glob "y"), M.ApplyBinOp Add
+        , M.PushConst 6, M.ApplyBinOp Mul, M.StoreVar (M.Glob "z"), M.End ]))
+      compiled
+  , mkBool "x86-64 assembly stores the calculated value in z"
+      (case compiled >>= machineToX86 of
+        Right assembly -> all (`isInfixOf` assembly)
+          [ ".globl _main", "subq $32, %rsp"
+          , "movq -8(%rbp), %rax\n    pushq %rax\n    movq -16(%rbp), %rax"
+          , "addq %rcx, %rax", "imulq %rcx, %rax"
+          , "popq %rax\n    movq %rax, -24(%rbp)"
+          , "xorl %eax, %eax\n    leave\n    ret" ]
+        Left _ -> False)
+  , mkBool "unsupported output instruction is rejected"
+      (isLeft (machineToX86 (M.MachineProgram [M.PushConst 1, M.WriteOutput])))
+  , mkBool "stack underflow is rejected"
+      (isLeft (machineToX86 (M.MachineProgram [M.ApplyBinOp Add])))
+  , mkBool "undefined variable is rejected"
+      (isLeft (machineToX86 (M.MachineProgram [M.LoadVar (M.Glob "x")])))
+  , mkBool "instructions after END are rejected"
+      (isLeft (machineToX86 (M.MachineProgram [M.End, M.PushConst 1])))
+  ]
+  where
+    compiled = parseInterpreterProgram
+      "{ var x, y, z; x = 3; y = 4; z = (x + y) * 6; }" >>= compileProgramChecked
 
 scopedInterpreterChecks :: Test
 scopedInterpreterChecks = TestList

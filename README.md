@@ -138,6 +138,24 @@ so nested control flow cannot reuse a target. The resulting instruction
 sequence may use different label names from the example `.sam` files while
 behaving the same way.
 
+Generate x86-64 macOS assembly from a SIL program or from its `.sam` machine
+instructions:
+
+```sh
+cabal run sil-interpreter -- compile-asm simple_x86.sil -o simple_x86.s
+clang -arch x86_64 simple_x86.s -o simple_x86
+cabal run sil-interpreter -- compile simple_x86.sil -o simple_x86.sam
+cabal run sil-interpreter -- compile-asm simple_x86.sam -o simple_x86.s
+```
+
+The first assembly stage supports one top-level program with integer constants,
+global variables, `+`, and `*`. It reports an error for other machine
+instructions. The example initializes `x = 3`, `y = 4`, then stores `42` in
+`z`. It has no `write`, so the executable produces no output. The generated
+assembly uses the macOS `_main` entry point and is not a Linux ELF file.
+
+The source parser requires a semicolon after `var x, y, z`.
+
 `ast` applies only to `.sil` and `.json` files. The machine runner executes
 the instructions in a `.sam` file as written.
 
