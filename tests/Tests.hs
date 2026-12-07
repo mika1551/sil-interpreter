@@ -19,6 +19,7 @@ import System.Exit (exitFailure)
 import TaggedExpr (evalCompiled, runTagged)
 import StackDepth
 import Test.HUnit
+import X86 (machineToX86)
 
 main :: IO ()
 main = do
@@ -152,6 +153,10 @@ cliChecks = TestList
   , mkEq "parse machine check" (Right (Check "program.sam")) (parseCommand ["check", "program.sam"])
   , mkEq "parse compile to stdout" (Right (Compile "program.sil" Nothing)) (parseCommand ["compile", "program.sil"])
   , mkEq "parse compile to file" (Right (Compile "program.sil" (Just "program.sam"))) (parseCommand ["compile", "program.sil", "-o", "program.sam"])
+  , mkEq "parse x86-64 compilation" (Right (CompileAsm "program.sil" (Just "program.s")))
+      (parseCommand ["compile-asm", "program.sil", "-o", "program.s"])
+  , mkEq "parse x86-64 compilation from machine code" (Right (CompileAsm "program.sam" Nothing))
+      (parseCommand ["compile-asm", "program.sam"])
   , mkEq "parse help" (Right Help) (parseCommand ["--help"])
   , mkBool "parse invalid run option" (isLeft (parseCommand ["run", "program.sil", "--bogus"]))
   , mkBool "reject repeated machine flag" (isLeft (parseCommand ["run", "program.sil", "--machine", "--machine"]))
@@ -515,7 +520,56 @@ tests = TestList
   , TestLabel "S-expressions" sexpressionChecks
   , TestLabel "value operations and traversal" valueOperationChecks
   , TestLabel "stack depths" stackDepthChecks
+  , TestLabel "x86-64 assembly" x86Checks
   ]
+
+x86Checks :: Test
+x86Checks = TestList
+  [ mkEq "teacher example compiles to the expected machine instructions"
+      (Right (M.MachineProgram
+        [ M.PushConst 0, M.StoreVar (M.Glob "x")
+        , M.PushConst 0, M.StoreVar (M.Glob "y")
+        , M.PushConst 0, M.StoreVar (M.Glob "z")
+        , M.PushConst 3, M.StoreVar (M.Glob "x")
+        , M.PushConst 4, M.StoreVar (M.Glob "y")
+        , M.LoadVar (M.Glob "x"), M.LoadVar (M.Glob "y"), M.ApplyBinOp Add
+        , M.PushConst 6, M.ApplyBinOp Mul, M.StoreVar (M.Glob "z"), M.End ]))
+      compiled
+  , mkBool "x86-64 assembly translates the teacher example"
+      (case compiled >>= machineToX86 of
+        Right assembly -> all (`isInfixOf` assembly)
+          [ ".globl _main", "call _sil_init"
+          , "call _sil_load", "call _sil_store"
+          , "call _sil_binop", "call _sil_end"
+          , "xorl %eax, %eax\n    leave\n    ret" ]
+        Left _ -> False)
+  , mkBool "all reference machine instruction forms lower to x86-64"
+      (all (not . isLeft . machineToX86 . M.MachineProgram . pure)
+        [ M.ReadInput, M.WriteOutput, M.LoadVar (M.Glob "x")
+        , M.StoreVar (M.Glob "x"), M.PushConst 1, M.ApplyBinOp Sub
+        , M.MakeArray 2, M.PushString "hello", M.ObjectLength
+        , M.LoadIndex, M.StoreIndex, M.MakeSExpression "Node" 1
+        , M.MatchPattern (M.TypeTest IntType), M.MatchPattern (M.TagTest "Node" 1)
+        , M.DupTop, M.DropTop, M.PrepareScope, M.EnterScope, M.LeaveScope
+        ])
+  , mkBool "labels and jumps lower to native control flow"
+      (case machineToX86 (M.MachineProgram
+          [M.DefineLabel "again", M.PushConst 1, M.JumpIfZero "again",
+           M.JumpIfNonZero "again", M.Jump "again"]) of
+        Right assembly -> all (`isInfixOf` assembly)
+          [".L_sil_label_0:", "je .L_sil_label_0",
+           "jne .L_sil_label_0", "jmp .L_sil_label_0"]
+        Left _ -> False)
+  , mkBool "invalid jump still fails validation"
+      (isLeft (machineToX86 (M.MachineProgram [M.Jump "missing"])))
+  , mkBool "string bytes are emitted in UTF-8"
+      (case machineToX86 (M.MachineProgram [M.PushString "é"]) of
+        Right assembly -> ".byte 195, 169, 0" `isInfixOf` assembly
+        Left _ -> False)
+  ]
+  where
+    compiled = parseInterpreterProgram
+      "{ var x, y, z; x = 3; y = 4; z = (x + y) * 6; }" >>= compileProgramChecked
 
 scopedInterpreterChecks :: Test
 scopedInterpreterChecks = TestList
