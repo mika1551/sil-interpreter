@@ -535,23 +535,37 @@ x86Checks = TestList
         , M.LoadVar (M.Glob "x"), M.LoadVar (M.Glob "y"), M.ApplyBinOp Add
         , M.PushConst 6, M.ApplyBinOp Mul, M.StoreVar (M.Glob "z"), M.End ]))
       compiled
-  , mkBool "x86-64 assembly stores the calculated value in z"
+  , mkBool "x86-64 assembly translates the teacher example"
       (case compiled >>= machineToX86 of
         Right assembly -> all (`isInfixOf` assembly)
-          [ ".globl _main", "subq $32, %rsp"
-          , "movq -8(%rbp), %rax\n    pushq %rax\n    movq -16(%rbp), %rax"
-          , "addq %rcx, %rax", "imulq %rcx, %rax"
-          , "popq %rax\n    movq %rax, -24(%rbp)"
+          [ ".globl _main", "call _sil_init"
+          , "call _sil_load", "call _sil_store"
+          , "call _sil_binop", "call _sil_end"
           , "xorl %eax, %eax\n    leave\n    ret" ]
         Left _ -> False)
-  , mkBool "unsupported output instruction is rejected"
-      (isLeft (machineToX86 (M.MachineProgram [M.PushConst 1, M.WriteOutput])))
-  , mkBool "stack underflow is rejected"
-      (isLeft (machineToX86 (M.MachineProgram [M.ApplyBinOp Add])))
-  , mkBool "undefined variable is rejected"
-      (isLeft (machineToX86 (M.MachineProgram [M.LoadVar (M.Glob "x")])))
-  , mkBool "instructions after END are rejected"
-      (isLeft (machineToX86 (M.MachineProgram [M.End, M.PushConst 1])))
+  , mkBool "all reference machine instruction forms lower to x86-64"
+      (all (not . isLeft . machineToX86 . M.MachineProgram . pure)
+        [ M.ReadInput, M.WriteOutput, M.LoadVar (M.Glob "x")
+        , M.StoreVar (M.Glob "x"), M.PushConst 1, M.ApplyBinOp Sub
+        , M.MakeArray 2, M.PushString "hello", M.ObjectLength
+        , M.LoadIndex, M.StoreIndex, M.MakeSExpression "Node" 1
+        , M.MatchPattern (M.TypeTest IntType), M.MatchPattern (M.TagTest "Node" 1)
+        , M.DupTop, M.DropTop, M.PrepareScope, M.EnterScope, M.LeaveScope
+        ])
+  , mkBool "labels and jumps lower to native control flow"
+      (case machineToX86 (M.MachineProgram
+          [M.DefineLabel "again", M.PushConst 1, M.JumpIfZero "again",
+           M.JumpIfNonZero "again", M.Jump "again"]) of
+        Right assembly -> all (`isInfixOf` assembly)
+          [".L_sil_label_0:", "je .L_sil_label_0",
+           "jne .L_sil_label_0", "jmp .L_sil_label_0"]
+        Left _ -> False)
+  , mkBool "invalid jump still fails validation"
+      (isLeft (machineToX86 (M.MachineProgram [M.Jump "missing"])))
+  , mkBool "string bytes are emitted in UTF-8"
+      (case machineToX86 (M.MachineProgram [M.PushString "é"]) of
+        Right assembly -> ".byte 195, 169, 0" `isInfixOf` assembly
+        Left _ -> False)
   ]
   where
     compiled = parseInterpreterProgram
