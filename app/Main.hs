@@ -20,6 +20,7 @@ import System.Exit (exitFailure)
 import System.FilePath (takeExtension)
 import System.IO (hPutStrLn, stderr)
 import StackDepth (machineToStackListing)
+import X86 (machineToX86)
 
 main :: IO ()
 main = do
@@ -63,6 +64,13 @@ executeCommand command = case command of
         failWith "compile expects a .sil or .json file"
     | otherwise -> withCompiledProgram sourceFile $ \program -> do
         writeCompiled outputFile (machineToPrettyJson program ++ "\n")
+  CompileAsm sourceFile outputFile ->
+    let writeAssembly program = case machineToX86 program of
+          Left message -> failWith message
+          Right assembly -> writeCompiled outputFile assembly
+    in if takeExtension sourceFile == ".sam"
+         then withMachine sourceFile writeAssembly
+         else withCompiledProgram sourceFile writeAssembly
   CompileStackDepth sourceFile outputFile
     | takeExtension sourceFile == ".sam" -> failWith "compile expects a .sil or .json file"
     | otherwise -> withCompiledProgram sourceFile $ \program ->

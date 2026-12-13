@@ -15,6 +15,7 @@ data Command
   | RunMachineValues FilePath [InputValue]
   | Ast FilePath JsonFormat
   | Compile FilePath (Maybe FilePath)
+  | CompileAsm FilePath (Maybe FilePath)
   | CompileStackDepth FilePath (Maybe FilePath)
   | Check FilePath
   | Help
@@ -34,6 +35,7 @@ parseCommand arguments = case arguments of
   "run" : rest -> parseRun rest
   "ast" : rest -> parseAst rest
   "compile" : rest -> parseCompile rest
+  "compile-asm" : rest -> parseCompileAsm rest
   ["check", sourceFile] -> Right (Check sourceFile)
   "check" : _ -> Left "usage: sil-interpreter check <file>"
   command : _ -> Left ("unknown command '" ++ command ++ "'")
@@ -83,6 +85,13 @@ parseCompile arguments = case arguments of
   where
     usage = "usage: sil-interpreter compile <file.sil|file.json> [--stack-depth] [-o <file>]"
 
+parseCompileAsm :: [String] -> Either String Command
+parseCompileAsm arguments = case arguments of
+  [sourceFile] -> Right (CompileAsm sourceFile Nothing)
+  [sourceFile, "-o", outputFile] -> Right (CompileAsm sourceFile (Just outputFile))
+  [sourceFile, "--output", outputFile] -> Right (CompileAsm sourceFile (Just outputFile))
+  _ -> Left "usage: sil-interpreter compile-asm <file.sil|file.json|file.sam> [-o <file.s>]"
+
 prefixOf :: String -> String -> Bool
 prefixOf prefix value = take (length prefix) value == prefix
 
@@ -94,6 +103,7 @@ helpText = intercalate "\n"
   , "  sil-interpreter run <file> [--machine] [--input <values...>]"
   , "  sil-interpreter ast <file> [--pretty]"
   , "  sil-interpreter compile <file.sil|file.json> [--stack-depth] [-o <file>]"
+  , "  sil-interpreter compile-asm <file.sil|file.json|file.sam> [-o <file.s>]"
   , "  sil-interpreter check <file>"
   , "  sil-interpreter --help"
   , "  sil-interpreter --version"
@@ -102,6 +112,7 @@ helpText = intercalate "\n"
   , "  run    Execute a .sil, .json, or .sam program and print its output."
   , "  ast    Print a .sil or .json program as JSON."
   , "  compile  Translate a .sil or .json program to .sam instructions."
+  , "  compile-asm  Translate supported machine instructions to x86-64 macOS assembly."
   , "  check  Validate a .sil, .json, or .sam program."
   , ""
   , "Options:"
