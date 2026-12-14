@@ -3,6 +3,7 @@ module StackDepth
   , StackDepthError (..)
   , analyzeStackDepth
   , machineToStackListing
+  , renderInstruction
   ) where
 
 import AST (PatternType (..))

@@ -145,6 +145,24 @@ cabal run sil-interpreter -- compile simple_x86.sil -o simple_x86.sam
 cabal run sil-interpreter -- compile-asm simple_x86.sam -o simple_x86.s
 ```
 
+Inspect virtual register IR for SIL, JSON AST, or SAM input with `--ir`.
+Omit `-o` to print the listing to standard output.
+
+```sh
+cabal run sil-interpreter -- compile-asm simple_x86.sil --ir
+cabal run sil-interpreter -- compile-asm simple_x86.sam --ir -o simple_x86.ir
+```
+
+`RegisterIR.machineToIR` uses a symbolic stack and Ershov numbers to schedule
+binary expression trees. Equal register requirements increase the required
+count by one. The larger subtree runs first when safe, preserving operand
+positions and the order of potential failures. Effects and control flow
+materialize pending values in frame-local registers `v0`, `v1`, … from the
+bottom of the stack up. Instructions read all sources before overwriting
+their destination. Call operands appear in argument order. The listing
+omits unreachable code. Physical register allocation and lowering this IR
+to assembly are separate future steps.
+
 The assembly generator covers the machine instructions in the reference
 language: input/output, variables, all binary operators, labels and jumps,
 arrays, strings, indexing, S-expressions, patterns, duplication, and scopes.

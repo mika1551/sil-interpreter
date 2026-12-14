@@ -17,6 +17,7 @@ import MachineParser (parseMachine)
 import Parser
 import System.Exit (exitFailure)
 import TaggedExpr (evalCompiled, runTagged)
+import RegisterIR
 import StackDepth
 import Test.HUnit
 import X86 (machineToX86)
@@ -502,9 +503,41 @@ compilerChecks = TestList
               Left err -> error (show err))
         ]
 
+registerChecks :: Test
+registerChecks = TestList
+  [ Right (CompileIR "a.sam" (Just "a.ir")) ~=?
+      parseCommand ["compile-asm", "a.sam", "--output", "a.ir", "--ir"]
+  , TestCase $ assertBool "duplicate flag" $
+      isLeft (parseCommand ["compile-asm", "a.sam", "--ir", "--ir"])
+  , "right-heavy subtraction uses two registers" ~:
+      Right [constant 0 2, constant 1 3, Compute (V 0) (M.ApplyBinOp Mul) [V 0,V 1],
+             constant 1 10, Compute (V 0) (M.ApplyBinOp Sub) [V 1,V 0],
+             Effect M.WriteOutput [V 0]] ~=?
+      lower [c 10,c 2,c 3,M.ApplyBinOp Mul,M.ApplyBinOp Sub,M.WriteOutput]
+  , "join and duplicate" ~:
+      Right [Compute (V 0) M.ReadInput [],Move (V 1) (V 0),
+             Effect (M.JumpIfZero "done") [V 1],constant 0 42,
+             Effect (M.DefineLabel "done") [],Effect M.WriteOutput [V 0]] ~=?
+      lower [M.ReadInput,M.DupTop,M.JumpIfZero "done",M.DropTop,c 42,
+             M.DefineLabel "done",M.WriteOutput]
+  , "call preserves caller and passes top as argument zero" ~:
+      Right [constant 0 9,constant 1 2,constant 2 1,
+             Compute (V 1) (M.Call "f") [V 2,V 1],Effect M.End [],
+             Effect (M.DefineLabel "f") [],Effect (M.Begin 2 0) [],
+             Compute (V 0) (M.LoadVar (M.Arg 0)) [],Effect M.End [V 0]] ~=?
+      lower [c 9,c 2,c 1,M.Call "f",M.End,M.DefineLabel "f",M.Begin 2 0,
+             M.LoadVar (M.Arg 0),M.End]
+  , TestCase $ assertBool "underflow" (isLeft (lower [M.WriteOutput]))
+  ]
+  where
+    lower = machineToIR . M.MachineProgram
+    c = M.PushConst
+    constant n value = Compute (V n) (c value) []
+
 tests :: Test
 tests = TestList
-  [ TestLabel "environment" environmentChecks
+  [ TestLabel "register IR" registerChecks
+  , TestLabel "environment" environmentChecks
   , TestLabel "scoped interpreter" scopedInterpreterChecks
   , TestLabel "scoped stack machine" scopedMachineChecks
   , TestLabel "machine binding scopes" machineScopeChecks
@@ -572,7 +605,7 @@ x86Checks = TestList
         Left _ -> False)
   ]
   where
-    compiled = parseInterpreterProgram
+    compiled = parseProgram
       "{ var x, y, z; x = 3; y = 4; z = (x + y) * 6; }" >>= compileProgramChecked
 
 scopedInterpreterChecks :: Test

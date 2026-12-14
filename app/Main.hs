@@ -20,6 +20,7 @@ import System.Exit (exitFailure)
 import System.FilePath (takeExtension)
 import System.IO (hPutStrLn, stderr)
 import StackDepth (machineToStackListing)
+import RegisterIR (machineToIR, renderIR)
 import X86 (machineToX86)
 
 main :: IO ()
@@ -62,13 +63,8 @@ executeCommand command = case command of
         failWith "compile expects a .sil or .json file"
     | otherwise -> withCompiledProgram sourceFile $ \program -> do
         writeCompiled outputFile (machineToPrettyJson program ++ "\n")
-  CompileAsm sourceFile outputFile ->
-    let writeAssembly program = case machineToX86 program of
-          Left message -> failWith message
-          Right assembly -> writeCompiled outputFile assembly
-    in if takeExtension sourceFile == ".sam"
-         then withMachine sourceFile writeAssembly
-         else withCompiledProgram sourceFile writeAssembly
+  CompileAsm sourceFile outputFile -> compileNative sourceFile outputFile machineToX86
+  CompileIR sourceFile outputFile -> compileNative sourceFile outputFile (fmap renderIR . machineToIR)
   CompileStackDepth sourceFile outputFile
     | takeExtension sourceFile == ".sam" -> failWith "compile expects a .sil or .json file"
     | otherwise -> withCompiledProgram sourceFile $ \program ->
@@ -82,6 +78,11 @@ executeCommand command = case command of
           Right () -> putStrLn (sourceFile ++ ": OK")
     | otherwise -> withProgram sourceFile $ \_ ->
         putStrLn (sourceFile ++ ": OK")
+
+compileNative :: FilePath -> Maybe FilePath -> (MachineProgram -> Either String String) -> IO ()
+compileNative sourceFile outputFile generate =
+  let load = if takeExtension sourceFile == ".sam" then withMachine else withCompiledProgram
+  in load sourceFile (either failWith (writeCompiled outputFile) . generate)
 
 writeCompiled :: Maybe FilePath -> String -> IO ()
 writeCompiled outputFile result = case outputFile of

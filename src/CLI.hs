@@ -15,6 +15,7 @@ data Command
   | RunMachineValues FilePath [InputValue]
   | Ast FilePath JsonFormat
   | Compile FilePath (Maybe FilePath)
+  | CompileIR FilePath (Maybe FilePath)
   | CompileAsm FilePath (Maybe FilePath)
   | CompileStackDepth FilePath (Maybe FilePath)
   | Check FilePath
@@ -87,10 +88,16 @@ parseCompile arguments = case arguments of
 
 parseCompileAsm :: [String] -> Either String Command
 parseCompileAsm arguments = case arguments of
-  [sourceFile] -> Right (CompileAsm sourceFile Nothing)
-  [sourceFile, "-o", outputFile] -> Right (CompileAsm sourceFile (Just outputFile))
-  [sourceFile, "--output", outputFile] -> Right (CompileAsm sourceFile (Just outputFile))
-  _ -> Left "usage: sil-interpreter compile-asm <file.sil|file.json|file.sam> [-o <file.s>]"
+  sourceFile : options -> go CompileAsm Nothing options
+    where
+      go mode output [] = Right (mode sourceFile output)
+      go _ output ("--ir" : rest) | "--ir" `notElem` rest = go CompileIR output rest
+      go mode Nothing (flag : path : rest)
+        | flag `elem` ["-o", "--output"] = go mode (Just path) rest
+      go _ _ _ = Left usage
+  [] -> Left usage
+  where
+    usage = "usage: sil-interpreter compile-asm <file.sil|file.json|file.sam> [--ir] [-o <file>]"
 
 prefixOf :: String -> String -> Bool
 prefixOf prefix value = take (length prefix) value == prefix
@@ -103,7 +110,7 @@ helpText = intercalate "\n"
   , "  sil-interpreter run <file> [--machine] [--input <values...>]"
   , "  sil-interpreter ast <file> [--pretty]"
   , "  sil-interpreter compile <file.sil|file.json> [--stack-depth] [-o <file>]"
-  , "  sil-interpreter compile-asm <file.sil|file.json|file.sam> [-o <file.s>]"
+  , "  sil-interpreter compile-asm <file.sil|file.json|file.sam> [--ir] [-o <file>]"
   , "  sil-interpreter check <file>"
   , "  sil-interpreter --help"
   , "  sil-interpreter --version"
@@ -121,6 +128,7 @@ helpText = intercalate "\n"
   , "                       Quote arrays, e.g. --input '[1, [2, 3]]' 4."
   , "      --machine         Compile .sil or .json and run it on the machine."
   , "      --pretty          Pretty-print JSON produced by ast."
+  , "      --ir              Emit virtual register IR with compile-asm."
   , "      --stack-depth     Compile to a text listing with stack depths."
   , "  -h, --help            Show this help."
   , "      --version         Show the version."
