@@ -75,7 +75,7 @@ This example reads numbers, computes factorials, and prints each result as a sep
 
 ## Command-line interface
 
-Install GHC and Cabal (for macOS, the usual option is GHCup), then run. Cabal will fetch the Megaparsec parser dependency:
+Install GHC and Cabal, then run. Cabal will fetch the Megaparsec parser dependency:
 
 ```sh
 cd sil-interpreter
@@ -135,12 +135,12 @@ Expressions evaluate their operands from left to right. Conditional branches use
 jumps with unique labels, and `for` lowers to initialization followed by a loop
 whose body ends with the step.
 
-Generate x86-64 macOS assembly from a SIL program or from its `.sam` machine
+Generate Linux x86-64 assembly from a SIL program or from its `.sam` machine
 instructions:
 
 ```sh
 cabal run sil-interpreter -- compile-asm simple_x86.sil -o simple_x86.s
-clang -arch x86_64 simple_x86.s runtime/x86_runtime.c -o simple_x86
+cc simple_x86.s runtime/x86_runtime.c -o simple_x86
 cabal run sil-interpreter -- compile simple_x86.sil -o simple_x86.sam
 cabal run sil-interpreter -- compile-asm simple_x86.sam -o simple_x86.s
 ```
@@ -160,19 +160,63 @@ positions and the order of potential failures. Effects and control flow
 materialize pending values in frame-local registers `v0`, `v1`, … from the
 bottom of the stack up. Instructions read all sources before overwriting
 their destination. Call operands appear in argument order. The listing
-omits unreachable code. Physical register allocation and lowering this IR
-to assembly are separate future steps.
+omits unreachable code. The assembly backend runs Chaitin graph coloring separately
+for each function. Inspect the same assignments used for code generation
+with the following command.
 
-The assembly generator covers the machine instructions in the reference
-language: input/output, variables, all binary operators, labels and jumps,
-arrays, strings, indexing, S-expressions, patterns, duplication, and scopes.
-It also handles the project's `CALL`, `BEGIN`, and `END` instructions. The
-generated assembly calls the bundled C runtime for values and object storage,
-so both files must be passed to `clang`. `READ` consumes numbers, JSON strings,
-or nested arrays from standard input; for example, `printf '[1, 2]\n' | ./program`.
-The generated assembly uses the macOS `_main` entry point and is not a Linux
-ELF file. The example initializes `x = 3`, `y = 4`, then stores `42` in `z`.
-It has no `write`, so the executable produces no output.
+```sh
+cabal run sil-interpreter -- compile-asm simple_x86.sil --allocation
+```
+
+The allocator uses the five callee-saved registers `%rbx` and `%r12` through
+`%r15`. It removes vertices with fewer than five remaining neighbors and
+assigns colors in reverse removal order. If no such vertex remains, it
+spills the vertex with the lowest ratio of static references to remaining
+neighbors. This heuristic may spill even when another coloring would fit.
+
+Each `spill[i]` denotes a distinct eight-byte slot in the current frame.
+The emitter uses reserved scratch registers to handle spilled operands.
+Each function saves and restores only the callee-saved registers it uses.
+Add `-o homes.txt` to write the allocation report to a file.
+
+Inspect virtual register interference per function with either command.
+
+```sh
+cabal run sil-interpreter -- compile-asm simple_x86.sil --interference
+cabal run sil-interpreter -- compile-asm program.sam --live-ranges -o ranges.txt
+```
+
+Each graph row lists registers that must have different locations from the
+register on the left. Each register name has one vertex per function, even
+when reused. `--live-ranges` adds numbered IR and the registers live before
+and after each instruction. For example, `12.out-13.in` means a value is
+live from just after instruction 12 through entry to instruction 13.
+Ranges follow listing order and split at redefinitions. The analysis follows
+branches and loops to a fixed point. Calls use their arguments and define
+their result. Physical calling convention constraints are outside this pass.
+
+The Linux x86-64 backend emits GNU AT&T assembly. Globals live in `.bss`.
+Functions use the System V AMD64 calling convention. The first six arguments
+arrive in `%rdi`, `%rsi`, `%rdx`, `%rcx`, `%r8`, and `%r9`. Additional arguments
+arrive on the stack. Each function copies arguments into mutable frame slots,
+keeps the stack 16-byte aligned at calls, and returns a value in `%rax`.
+
+A SIL value occupies one 64-bit word. Signed integers from -2^62 through
+2^62 - 1 use the encoding `2*n + 1`. Integer arithmetic, comparisons, and
+branches have native fast paths. Larger signed 64-bit integers use a heap
+object. The runtime also handles overflow from the immediate range, object
+operations, checked indexing, and I/O. Zero denotes an uninitialized slot.
+Even nonzero words point to objects with a 24-byte header and an inline
+payload. The runtime does not collect unreachable heap objects.
+
+Regenerate assembly when switching to this runtime because the value ABI
+changed. Link generated assembly with `runtime/x86_runtime.c` as shown above.
+`READ` accepts numbers, JSON strings, or nested arrays from standard input.
+The example initializes `x = 3`, `y = 4`, then stores `42` in `z`. It has no
+`write`, so the executable produces no output.
+
+Run `sh tests/native.sh` on Linux x86-64 to check call alignment and compare
+compiled output with the stack interpreter.
 
 The source parser requires a semicolon after `var x, y, z`.
 

@@ -20,8 +20,9 @@ import System.Exit (exitFailure)
 import System.FilePath (takeExtension)
 import System.IO (hPutStrLn, stderr)
 import StackDepth (machineToStackListing)
+import Interference (analyzeIR, renderAnalysis)
 import RegisterIR (machineToIR, renderIR)
-import X86 (machineToX86)
+import X86 (machineToX86, machineToAllocation)
 
 main :: IO ()
 main = do
@@ -63,7 +64,11 @@ executeCommand command = case command of
         failWith "compile expects a .sil or .json file"
     | otherwise -> withCompiledProgram sourceFile $ \program -> do
         writeCompiled outputFile (machineToPrettyJson program ++ "\n")
+  CompileAllocation sourceFile outputFile -> compileNative sourceFile outputFile machineToAllocation
   CompileAsm sourceFile outputFile -> compileNative sourceFile outputFile machineToX86
+  CompileAnalysis sourceFile outputFile detailed ->
+    compileNative sourceFile outputFile $ \program ->
+      renderAnalysis detailed <$> (machineToIR program >>= analyzeIR)
   CompileIR sourceFile outputFile -> compileNative sourceFile outputFile (fmap renderIR . machineToIR)
   CompileStackDepth sourceFile outputFile
     | takeExtension sourceFile == ".sam" -> failWith "compile expects a .sil or .json file"

@@ -15,6 +15,8 @@ data Command
   | RunMachineValues FilePath [InputValue]
   | Ast FilePath JsonFormat
   | Compile FilePath (Maybe FilePath)
+  | CompileAllocation FilePath (Maybe FilePath)
+  | CompileAnalysis FilePath (Maybe FilePath) Bool
   | CompileIR FilePath (Maybe FilePath)
   | CompileAsm FilePath (Maybe FilePath)
   | CompileStackDepth FilePath (Maybe FilePath)
@@ -88,16 +90,22 @@ parseCompile arguments = case arguments of
 
 parseCompileAsm :: [String] -> Either String Command
 parseCompileAsm arguments = case arguments of
-  sourceFile : options -> go CompileAsm Nothing options
+  sourceFile : options -> go [] Nothing options
     where
-      go mode output [] = Right (mode sourceFile output)
-      go _ output ("--ir" : rest) | "--ir" `notElem` rest = go CompileIR output rest
-      go mode Nothing (flag : path : rest)
-        | flag `elem` ["-o", "--output"] = go mode (Just path) rest
+      go flags output []
+        | "--allocation" `elem` flags = if any (`elem` flags) ["--interference","--live-ranges"] then Left usage else Right (CompileAllocation sourceFile output)
+        | "--live-ranges" `elem` flags = Right (CompileAnalysis sourceFile output True)
+        | "--interference" `elem` flags = Right (CompileAnalysis sourceFile output False)
+        | otherwise = Right ((if null flags then CompileAsm else CompileIR) sourceFile output)
+      go flags output (flag : rest)
+        | flag `elem` ["--ir", "--live-ranges", "--interference", "--allocation"] && flag `notElem` flags =
+            go (flag:flags) output rest
+      go flags Nothing (flag : path : rest)
+        | flag `elem` ["-o", "--output"] = go flags (Just path) rest
       go _ _ _ = Left usage
   [] -> Left usage
   where
-    usage = "usage: sil-interpreter compile-asm <file.sil|file.json|file.sam> [--ir] [-o <file>]"
+    usage = "usage: sil-interpreter compile-asm <file.sil|file.json|file.sam> [--ir|--interference|--live-ranges|--allocation] [-o <file>]"
 
 prefixOf :: String -> String -> Bool
 prefixOf prefix value = take (length prefix) value == prefix
@@ -110,7 +118,7 @@ helpText = intercalate "\n"
   , "  sil-interpreter run <file> [--machine] [--input <values...>]"
   , "  sil-interpreter ast <file> [--pretty]"
   , "  sil-interpreter compile <file.sil|file.json> [--stack-depth] [-o <file>]"
-  , "  sil-interpreter compile-asm <file.sil|file.json|file.sam> [--ir] [-o <file>]"
+  , "  sil-interpreter compile-asm <file.sil|file.json|file.sam> [--ir|--interference|--live-ranges|--allocation] [-o <file>]"
   , "  sil-interpreter check <file>"
   , "  sil-interpreter --help"
   , "  sil-interpreter --version"
@@ -119,7 +127,7 @@ helpText = intercalate "\n"
   , "  run    Execute a .sil, .json, or .sam program and print its output."
   , "  ast    Print a .sil or .json program as JSON."
   , "  compile  Translate a .sil or .json program to .sam instructions."
-  , "  compile-asm  Translate supported machine instructions to x86-64 macOS assembly."
+  , "  compile-asm  Translate supported machine instructions to Linux x86-64 assembly."
   , "  check  Validate a .sil, .json, or .sam program."
   , ""
   , "Options:"
@@ -128,6 +136,9 @@ helpText = intercalate "\n"
   , "                       Quote arrays, e.g. --input '[1, [2, 3]]' 4."
   , "      --machine         Compile .sil or .json and run it on the machine."
   , "      --pretty          Pretty-print JSON produced by ast."
+  , "      --allocation      List physical registers and spills per function."
+  , "      --interference    List interfering virtual registers per function."
+  , "      --live-ranges     Include numbered IR, live sets and ranges with the graph."
   , "      --ir              Emit virtual register IR with compile-asm."
   , "      --stack-depth     Compile to a text listing with stack depths."
   , "  -h, --help            Show this help."

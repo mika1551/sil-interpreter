@@ -1,20 +1,17 @@
-module RegisterIR (Register(..), IR(..), machineToIR, renderIR) where
+module RegisterIR (Register(..), IR(..), machineToIR, splitFunctions, renderIR) where
 
 import AST (BinOp(..))
 import Data.List (intercalate)
 import Machine
 import StackDepth (analyzeStackDepth, instructionDepths, renderInstruction)
 
-newtype Register = V Int deriving (Eq, Show)
+newtype Register = V Int deriving (Eq, Ord, Show)
 
--- Sources are read before writing the destination. Registers are frame-local.
 data IR = Compute Register Instruction [Register]
         | Effect Instruction [Register]
         | Move Register Register
         deriving (Eq, Show)
 
--- Pending trees have no side effects. Keep the pressure and possible failure
--- cached so building a skewed tree takes linear time.
 data Tree = Tree { pressure :: Int, mayFail :: Bool, generate :: Int -> [IR] -> [IR] }
 
 leaf :: Instruction -> Tree
@@ -40,8 +37,6 @@ machineToIR program@(MachineProgram ops) = do
   info <- either (Left . show) Right (analyzeStackDepth program)
   pure (lower 0 [] (zip ops (instructionDepths info)))
   where
-    -- The bottom portion of the symbolic stack already lives in v0..v(base-1).
-    -- Flush pending expressions at barriers, including both sides of a label.
     flush base trees rest = foldr (uncurry (flip generate)) rest
       (zip [base..] (reverse trees))
     lower base trees [] = flush base trees []
@@ -57,7 +52,6 @@ machineToIR program@(MachineProgram ops) = do
       where
         push = lower base (leaf op : trees) rest
 
--- The verified depth change determines the arity, including for calls and END.
 emit :: Instruction -> Int -> Int -> [IR] -> [IR]
 emit op before after rest = case op of
   DupTop -> Move (V before) (V (before - 1)) : rest
@@ -90,3 +84,12 @@ renderIR = unlines . map render
       Move dst src -> assign dst ++ "MOV " ++ reg src
       Effect op@(DefineLabel _) _ -> renderInstruction op
       Effect op args -> "    " ++ renderInstruction op ++ operands args
+
+splitFunctions :: [IR] -> [(Maybe String, [IR])]
+splitFunctions = split Nothing []
+  where
+    split name acc (label@(Effect (DefineLabel f) _) : begin@(Effect (Begin _ _) _) : rest) =
+      (name, reverse acc) : split (Just f) [begin,label] rest
+    split name acc (i:rest) = split name (i:acc) rest
+    split name acc [] = [(name,reverse acc)]
+

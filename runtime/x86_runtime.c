@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -6,33 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct Value Value;
-struct Value {
-  int kind; /* 0: number, 1: string, 2: array, 3: S-expression */
-  int64_t number;
-  size_t length;
-  void *items;
-  char *tag;
-};
+#include "x86_runtime.h"
 
-typedef struct {
-  Value **args;
-  size_t arg_count;
-  Value **locals;
-  size_t local_count;
-  size_t base;
-} Frame;
-
-static Value **stack;
-static size_t stack_size, stack_capacity;
-static Value **globals;
-static size_t global_count;
-static Frame *frames;
-static size_t frame_count, frame_capacity;
 static unsigned char *scopes;
 static size_t scope_count, scope_capacity;
 
-static void fail(const char *message) {
+static _Noreturn void fail(const char *message) {
   fprintf(stderr, "machine error: %s\n", message);
   exit(1);
 }
@@ -52,39 +32,41 @@ static void *grow(void *old, size_t *capacity, size_t width) {
   return memory;
 }
 
-static Value *new_value(int kind) {
-  Value *value = allocate(1, sizeof(*value));
-  value->kind = kind;
-  return value;
+static Object *object(Value v) { return (Object *)v; }
+static int kind_of(Value v) { return (v & 1) ? 0 : (int)object(v)->kind; }
+
+static Value new_items(int kind, const char *tag, size_t count) {
+  if (count > (SIZE_MAX - sizeof(Object)) / sizeof(Value)) fail("object too large");
+  Object *o = allocate(1, sizeof(Object) + count * sizeof(Value));
+  o->kind = kind;
+  o->length = count;
+  o->tag = tag; 
+  return (Value)o;
 }
 
-static Value *number(int64_t n) {
-  Value *value = new_value(0);
-  value->number = n;
-  return value;
+Value sil_wide(int64_t n) {
+  Value result = new_items(0, NULL, 0);
+  object(result)->number = n;
+  return result;
 }
 
-static int64_t as_number(Value *value) {
-  if (!value || value->kind != 0) fail("integer expected");
-  return value->number;
+static Value number(int64_t n) {
+  if (n < INT64_MIN / 2 || n > INT64_MAX / 2) return sil_wide(n);
+  return ((uint64_t)n << 1) | 1;
 }
 
-static void push(Value *value) {
-  if (stack_size == stack_capacity)
-    stack = grow(stack, &stack_capacity, sizeof(*stack));
-  stack[stack_size++] = value;
+static int64_t as_number(Value v) {
+  if (v & 1) return (int64_t)v >> 1;
+  if (!v || kind_of(v)) fail("integer expected");
+  return object(v)->number;
 }
 
-static Value *pop(void) {
-  if (!stack_size || (frame_count && stack_size <= frames[frame_count - 1].base))
-    fail("stack underflow");
-  return stack[--stack_size];
-}
-
-static uint32_t *decode_utf8(const char *text, size_t bytes, size_t *length) {
+static Value new_string_bytes(const char *text, size_t bytes) {
+  Value result = new_items(1, NULL, bytes);
+  Value *codes = object(result)->items;
   const unsigned char *source = (const unsigned char *)text;
   size_t count = 0;
-  uint32_t *codes = allocate(bytes + 1, sizeof(*codes));
+
   for (size_t i = 0; i < bytes;) {
     unsigned char first = source[i++];
     uint32_t code = 0;
@@ -103,8 +85,8 @@ static uint32_t *decode_utf8(const char *text, size_t bytes, size_t *length) {
         (extra == 3 && code < 0x10000)) fail("invalid UTF-8 string");
     codes[count++] = code;
   }
-  *length = count;
-  return codes;
+  object(result)->length = count;
+  return result;
 }
 
 static void put_code(uint32_t code) {
@@ -124,158 +106,68 @@ static void put_code(uint32_t code) {
   }
 }
 
-static Value *new_string_bytes(const char *text, size_t bytes) {
-  Value *value = new_value(1);
-  value->items = decode_utf8(text, bytes, &value->length);
-  return value;
-}
-
-static Value *new_string(const char *text) {
+static Value new_string(const char *text) {
   return new_string_bytes(text, strlen(text));
 }
 
-static Value *new_items(int kind, const char *tag, size_t count) {
-  Value *value = new_value(kind);
-  value->length = count;
-  value->items = allocate(count, sizeof(Value *));
-  if (tag) {
-    value->tag = allocate(strlen(tag) + 1, 1);
-    strcpy(value->tag, tag);
-  }
+_Noreturn void sil_undefined(void) { fail("undefined variable"); }
+void sil_check_scope(void) {
+  if (scope_count) fail("unclosed scope");
+}
+
+Value sil_string(const char *text, int bytes) {
+  if (bytes < 0) fail("negative string length");
+  return new_string_bytes(text, (size_t)bytes);
+}
+
+Value sil_items(const char *tag, int count, const Value *items) {
+  if (count < 0) fail("negative object size");
+  Value value = new_items(tag ? 3 : 2, tag, (size_t)count);
+  if (count) memcpy(object(value)->items, items, (size_t)count * sizeof(*items));
   return value;
 }
 
-void sil_init(int count) {
-  if (count < 0) fail("negative global count");
-  global_count = (size_t)count;
-  globals = allocate(global_count, sizeof(*globals));
-  frame_capacity = 1;
-  frames = allocate(1, sizeof(*frames));
-  frame_count = 1;
+Value sil_length(Value value) {
+  if (kind_of(value) == 0) fail("array, string, or S-expression expected");
+  return number((int64_t)object(value)->length);
 }
 
-void sil_begin(int arguments, int locals, int main_entry) {
-  if (arguments < 0 || locals < 0) fail("negative frame size");
-  if (main_entry) {
-    if (frame_count != 1 || arguments) fail("invalid main frame");
-    free(frames[0].locals);
-    frames[0].locals = allocate((size_t)locals, sizeof(Value *));
-    frames[0].local_count = (size_t)locals;
-    return;
-  }
-  if (scope_count) fail("CALL inside a binding scope");
-  if (stack_size < (size_t)arguments) fail("stack underflow");
-  Frame frame = {0};
-  frame.arg_count = (size_t)arguments;
-  frame.args = allocate(frame.arg_count, sizeof(Value *));
-  for (int i = 0; i < arguments; ++i) frame.args[i] = pop();
-  frame.local_count = (size_t)locals;
-  frame.locals = allocate(frame.local_count, sizeof(Value *));
-  frame.base = stack_size;
-  if (frame_count == frame_capacity)
-    frames = grow(frames, &frame_capacity, sizeof(*frames));
-  frames[frame_count++] = frame;
-}
-
-void sil_end(void) {
-  if (scope_count) fail("unclosed scope");
-  if (frame_count <= 1) return;
-  Frame *frame = &frames[frame_count - 1];
-  if (stack_size != frame->base + 1) fail("function must return one value");
-  Value *result = pop();
-  free(frame->args);
-  free(frame->locals);
-  --frame_count;
-  push(result);
-}
-
-static Value **slot(int kind, int id) {
-  if (id < 0) fail("negative variable slot");
-  Frame *frame = &frames[frame_count - 1];
-  if (kind == 0 && (size_t)id < global_count) return &globals[id];
-  if (kind == 1 && (size_t)id < frame->local_count) return &frame->locals[id];
-  if (kind == 2 && (size_t)id < frame->arg_count) return &frame->args[id];
-  fail("variable slot outside frame");
-  return NULL;
-}
-
-void sil_load(int kind, int id) {
-  Value *value = *slot(kind, id);
-  if (!value) fail("undefined variable");
-  push(value);
-}
-
-void sil_store(int kind, int id) { *slot(kind, id) = pop(); }
-void sil_const(int64_t value) { push(number(value)); }
-void sil_string(const char *text, int bytes) {
-  if (bytes < 0) fail("negative string length");
-  push(new_string_bytes(text, (size_t)bytes));
-}
-
-void sil_array(int count) {
-  if (count < 0 || stack_size < (size_t)count) fail("invalid array size");
-  Value *value = new_items(2, NULL, (size_t)count);
-  Value **items = value->items;
-  for (int i = count - 1; i >= 0; --i) items[i] = pop();
-  push(value);
-}
-
-void sil_sexp(const char *tag, int count) {
-  if (count < 0 || stack_size < (size_t)count) fail("invalid S-expression size");
-  Value *value = new_items(3, tag, (size_t)count);
-  Value **items = value->items;
-  for (int i = count - 1; i >= 0; --i) items[i] = pop();
-  push(value);
-}
-
-void sil_length(void) {
-  Value *value = pop();
-  if (value->kind == 0) fail("array, string, or S-expression expected");
-  push(number((int64_t)value->length));
-}
-
-static size_t index_of(Value *object, Value *position) {
-  if (object->kind == 0) fail("array, string, or S-expression expected");
+static size_t index_of(Value obj, Value position) {
+  if (kind_of(obj) == 0) fail("array, string, or S-expression expected");
   int64_t index = as_number(position);
-  if (index < 0 || (uint64_t)index >= object->length) fail("index out of bounds");
+  if (index < 0 || (uint64_t)index >= object(obj)->length) fail("index out of bounds");
   return (size_t)index;
 }
 
-void sil_elem(void) {
-  Value *position = pop(), *object = pop();
-  size_t index = index_of(object, position);
-  push(object->kind == 1
-    ? number(((uint32_t *)object->items)[index])
-    : ((Value **)object->items)[index]);
+Value sil_elem(Value obj, Value position) {
+  size_t index = index_of(obj, position);
+  return kind_of(obj) == 1
+    ? number(object(obj)->items[index])
+    : object(obj)->items[index];
 }
 
-void sil_set(void) {
-  Value *value = pop(), *position = pop(), *object = pop();
-  size_t index = index_of(object, position);
-  if (object->kind == 1) {
+void sil_set(Value obj, Value position, Value value) {
+  size_t index = index_of(obj, position);
+  if (kind_of(obj) == 1) {
     int64_t code = as_number(value);
     if (code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
       fail("invalid character code");
-    ((uint32_t *)object->items)[index] = (uint32_t)code;
-  } else ((Value **)object->items)[index] = value;
+    object(obj)->items[index] = (uint32_t)code;
+  } else object(obj)->items[index] = value;
 }
 
-void sil_dup(void) { Value *value = pop(); push(value); push(value); }
-void sil_drop(void) { (void)pop(); }
-void sil_match_fail(void) { fail("no matching switch case"); }
+_Noreturn void sil_match_fail(void) { fail("no matching switch case"); }
 
-void sil_match_type(int kind) {
-  Value *value = pop();
-  push(number(value->kind == kind));
+Value sil_match_type(int kind, Value value) {
+  return number(kind_of(value) == kind);
 }
 
-void sil_match_tag(const char *tag, int count) {
-  Value *value = pop();
-  push(number(value->kind == 3 && value->length == (size_t)count &&
-    strcmp(value->tag, tag) == 0));
+Value sil_match_tag(const char *tag, int count, Value value) {
+  return number(kind_of(value) == 3 && object(value)->length == (size_t)count &&
+    strcmp(object(value)->tag, tag) == 0);
 }
 
-int sil_pop_true(void) { return as_number(pop()) != 0; }
+int sil_true(Value value) { return as_number(value) != 0; }
 
 void sil_scope(void) {
   if (scope_count && scopes[scope_count - 1] == 0) fail("scope not entered");
@@ -295,152 +187,144 @@ void sil_leave_scope(void) {
 }
 
 typedef struct Pair Pair;
-struct Pair { Value *left, *right; const Pair *next; };
+struct Pair { Value left, right; const Pair *next; };
 
-static int equal(Value *left, Value *right, const Pair *seen) {
-  if (left->kind != right->kind) return 0;
-  if (left->kind == 0) return left->number == right->number;
+static int equal(Value left, Value right, const Pair *seen) {
+  if (kind_of(left) != kind_of(right)) return 0;
+  if (kind_of(left) == 0) return as_number(left) == as_number(right);
   for (const Pair *entry = seen; entry; entry = entry->next)
     if (entry->left == left && entry->right == right) return 1;
-  if (left->length != right->length) return 0;
-  if (left->kind == 1)
-    return memcmp(left->items, right->items, left->length * sizeof(uint32_t)) == 0;
-  if (left->kind == 3 && strcmp(left->tag, right->tag)) return 0;
+  if (object(left)->length != object(right)->length) return 0;
+  if (kind_of(left) == 1)
+    return memcmp(object(left)->items, object(right)->items, object(left)->length * sizeof(Value)) == 0;
+  if (kind_of(left) == 3 && strcmp(object(left)->tag, object(right)->tag)) return 0;
   Pair next = {left, right, seen};
-  Value **a = left->items, **b = right->items;
-  for (size_t i = 0; i < left->length; ++i)
+  Value *a = object(left)->items;
+  Value *b = object(right)->items;
+  for (size_t i = 0; i < object(left)->length; ++i)
     if (!equal(a[i], b[i], &next)) return 0;
   return 1;
 }
 
-static Value *concat(Value *left, Value *right) {
-  if (left->kind == 2 && right->kind == 2) {
-    Value *result = new_items(2, NULL, left->length + right->length);
-    Value **items = result->items;
-    memcpy(items, left->items, left->length * sizeof(Value *));
-    memcpy(items + left->length, right->items, right->length * sizeof(Value *));
+static Value concat(Value left, Value right) {
+  if (kind_of(left) == 2 && kind_of(right) == 2) {
+    Value result = new_items(2, NULL, object(left)->length + object(right)->length);
+    Value *items = object(result)->items;
+    memcpy(items, object(left)->items, object(left)->length * sizeof(Value));
+    memcpy(items + object(left)->length, object(right)->items, object(right)->length * sizeof(Value));
     return result;
   }
-  if ((left->kind == 1 || left->kind == 0) &&
-      (right->kind == 1 || right->kind == 0) &&
-      (left->kind == 1 || right->kind == 1)) {
+  if ((kind_of(left) == 1 || kind_of(left) == 0) &&
+      (kind_of(right) == 1 || kind_of(right) == 0) &&
+      (kind_of(left) == 1 || kind_of(right) == 1)) {
     char first[32], second[32];
-    if (left->kind == 0) {
-      snprintf(first, sizeof(first), "%" PRId64, left->number);
+    if (kind_of(left) == 0) {
+      snprintf(first, sizeof(first), "%" PRId64, as_number(left));
       left = new_string(first);
     }
-    if (right->kind == 0) {
-      snprintf(second, sizeof(second), "%" PRId64, right->number);
+    if (kind_of(right) == 0) {
+      snprintf(second, sizeof(second), "%" PRId64, as_number(right));
       right = new_string(second);
     }
-    Value *result = new_value(1);
-    result->length = left->length + right->length;
-    result->items = allocate(result->length, sizeof(uint32_t));
-    uint32_t *items = result->items;
-    memcpy(items, left->items, left->length * sizeof(uint32_t));
-    memcpy(items + left->length, right->items, right->length * sizeof(uint32_t));
+    Value result = new_items(1, NULL, object(left)->length + object(right)->length);
+    Value *items = object(result)->items;
+    memcpy(items, object(left)->items, object(left)->length * sizeof(Value));
+    memcpy(items + object(left)->length, object(right)->items, object(right)->length * sizeof(Value));
     return result;
   }
   fail("incompatible operands for +");
-  return NULL;
+  return 0;
 }
 
-void sil_binop(int operation) {
-  Value *right = pop(), *left = pop();
-  if (operation == 5 || operation == 6) {
-    int same = equal(left, right, NULL);
-    push(number(operation == 5 ? same : !same));
-    return;
-  }
-  if (operation == 0 && (left->kind || right->kind)) {
-    push(concat(left, right));
-    return;
-  }
-  int64_t a = as_number(left), b = as_number(right), result;
+Value sil_binop(int operation, Value left, Value right) {
+  if (operation == 5 || operation == 6)
+    return number(equal(left, right, NULL) == (operation == 5));
+  if (operation == 0 && (kind_of(left) || kind_of(right))) return concat(left, right);
+  int64_t a = as_number(left), b = as_number(right);
   switch (operation) {
-    case 0: result = (int64_t)((uint64_t)a + (uint64_t)b); break;
-    case 1: result = (int64_t)((uint64_t)a - (uint64_t)b); break;
-    case 2: result = (int64_t)((uint64_t)a * (uint64_t)b); break;
+    case 0: return number((int64_t)((uint64_t)a + (uint64_t)b));
+    case 1: return number((int64_t)((uint64_t)a - (uint64_t)b));
+    case 2: return number((int64_t)((uint64_t)a * (uint64_t)b));
     case 3: case 4: {
       if (!b) fail("division by zero");
-      if (a == INT64_MIN && b == -1) fail("division overflow");
-      int64_t quotient = a / b, remainder = a % b;
-      if (remainder && ((a < 0) != (b < 0))) --quotient;
-      result = operation == 3 ? quotient
-        : (remainder && ((a < 0) != (b < 0)) ? remainder + b : remainder);
-      break;
+      if (a == INT64_MIN && b == -1) {
+        if (operation == 4) return number(0);
+        fail("division overflow");
+      }
+      int64_t q = a / b, r = a % b;
+      if (r && ((r < 0) != (b < 0))) { --q; r += b; }
+      return number(operation == 3 ? q : r);
     }
-    case 7: result = a < b; break;
-    case 8: result = a <= b; break;
-    case 9: result = a > b; break;
-    case 10: result = a >= b; break;
-    case 11: result = (a != 0) && (b != 0); break;
-    case 12: result = (a != 0) || (b != 0); break;
-    default: fail("unknown binary operator"); return;
+    case 7: return number(a < b);
+    case 8: return number(a <= b);
+    case 9: return number(a > b);
+    case 10: return number(a >= b);
+    case 11: return number(a && b);
+    case 12: return number(a || b);
+    default: fail("unknown operation");
   }
-  push(number(result));
 }
 
 typedef struct Seen Seen;
-struct Seen { Value *value; const Seen *next; };
+struct Seen { Value value; const Seen *next; };
 
-static void print_value(Value *value, const Seen *seen);
+static void print_value(Value value, const Seen *seen);
 
-static void check_acyclic(Value *value, const Seen *seen) {
-  if (value->kind == 0 || value->kind == 1) return;
+static void check_acyclic(Value value, const Seen *seen) {
+  if (kind_of(value) == 0 || kind_of(value) == 1) return;
   for (const Seen *entry = seen; entry; entry = entry->next)
     if (entry->value == value) fail("cannot print a cyclic object");
   Seen next = {value, seen};
-  Value **items = value->items;
-  for (size_t i = 0; i < value->length; ++i)
+  Value *items = object(value)->items;
+  for (size_t i = 0; i < object(value)->length; ++i)
     check_acyclic(items[i], &next);
 }
 
-static int is_list(Value *value) {
-  if (value->kind != 3) return 0;
-  if (strcmp(value->tag, "nil") == 0 && value->length == 0) return 1;
-  Value *current = value;
+static int is_list(Value value) {
+  if (kind_of(value) != 3) return 0;
+  if (strcmp(object(value)->tag, "nil") == 0 && object(value)->length == 0) return 1;
+  Value current = value;
   size_t steps = 0;
-  while (current->kind == 3 && strcmp(current->tag, "cons") == 0 && current->length == 2) {
+  while (kind_of(current) == 3 && strcmp(object(current)->tag, "cons") == 0 && object(current)->length == 2) {
     if (++steps > 100000) return 0;
-    current = ((Value **)current->items)[1];
+    current = object(current)->items[1];
   }
-  return current->kind == 3 && strcmp(current->tag, "nil") == 0 && current->length == 0;
+  return kind_of(current) == 3 && strcmp(object(current)->tag, "nil") == 0 && object(current)->length == 0;
 }
 
-static void print_value(Value *value, const Seen *seen) {
-  if (value->kind == 0) { printf("%" PRId64, value->number); return; }
+static void print_value(Value value, const Seen *seen) {
+  if (kind_of(value) == 0) { printf("%" PRId64, as_number(value)); return; }
   for (const Seen *entry = seen; entry; entry = entry->next)
     if (entry->value == value) fail("cannot print a cyclic object");
   Seen next = {value, seen};
-  if (value->kind == 1) {
-    uint32_t *codes = value->items;
-    for (size_t i = 0; i < value->length; ++i) put_code(codes[i]);
-  } else if (value->kind == 2) {
+  if (kind_of(value) == 1) {
+    Value *codes = object(value)->items;
+    for (size_t i = 0; i < object(value)->length; ++i) put_code(codes[i]);
+  } else if (kind_of(value) == 2) {
     putchar('[');
-    Value **items = value->items;
-    for (size_t i = 0; i < value->length; ++i) {
+    Value *items = object(value)->items;
+    for (size_t i = 0; i < object(value)->length; ++i) {
       if (i) fputs("; ", stdout);
       print_value(items[i], &next);
     }
     putchar(']');
   } else if (is_list(value)) {
     putchar('{');
-    Value *current = value;
+    Value current = value;
     size_t i = 0;
-    while (current->length == 2) {
-      Value **items = current->items;
+    while (object(current)->length == 2) {
+      Value *items = object(current)->items;
       if (i++) fputs(", ", stdout);
       print_value(items[0], &next);
       current = items[1];
     }
     putchar('}');
   } else {
-    fputs(value->tag, stdout);
-    if (value->length) {
+    fputs(object(value)->tag, stdout);
+    if (object(value)->length) {
       putchar('(');
-      Value **items = value->items;
-      for (size_t i = 0; i < value->length; ++i) {
+      Value *items = object(value)->items;
+      for (size_t i = 0; i < object(value)->length; ++i) {
         if (i) fputs(", ", stdout);
         print_value(items[i], &next);
       }
@@ -449,8 +333,7 @@ static void print_value(Value *value, const Seen *seen) {
   }
 }
 
-void sil_write(void) {
-  Value *value = pop();
+void sil_write(Value value) {
   check_acyclic(value, NULL);
   print_value(value, NULL);
   putchar('\n');
@@ -462,7 +345,7 @@ static int next_input(void) {
   return ch;
 }
 
-static Value *parse_input(int first);
+static Value parse_input(int first);
 
 static void append_byte(char **bytes, size_t *length, size_t *capacity, int ch) {
   if (*length + 1 >= *capacity) *bytes = grow(*bytes, capacity, 1);
@@ -500,7 +383,7 @@ static void append_code(char **bytes, size_t *length, size_t *capacity, uint32_t
   }
 }
 
-static Value *parse_string(void) {
+static Value parse_string(void) {
   size_t capacity = 32, length = 0;
   char *bytes = allocate(capacity, 1);
   for (;;) {
@@ -529,15 +412,15 @@ static Value *parse_string(void) {
     append_byte(&bytes, &length, &capacity, ch);
   }
   bytes[length] = 0;
-  Value *value = new_string_bytes(bytes, length);
+  Value value = new_string_bytes(bytes, length);
   free(bytes);
   return value;
 }
 
-static Value *parse_input(int first) {
+static Value parse_input(int first) {
   if (first == '"') return parse_string();
   if (first == '[') {
-    Value **items = NULL;
+    Value *items = NULL;
     size_t count = 0, capacity = 0;
     for (;;) {
       int ch = next_input();
@@ -546,8 +429,8 @@ static Value *parse_input(int first) {
       if (count == capacity) items = grow(items, &capacity, sizeof(*items));
       items[count++] = parse_input(ch);
     }
-    Value *array = new_items(2, NULL, count);
-    memcpy(array->items, items, count * sizeof(*items));
+    Value array = new_items(2, NULL, count);
+    if (count) memcpy(object(array)->items, items, count * sizeof(*items));
     free(items);
     return array;
   }
@@ -569,11 +452,11 @@ static Value *parse_input(int first) {
     return number(value);
   }
   fail("integer, string, or array input expected");
-  return NULL;
+  return 0;
 }
 
-void sil_read(void) {
+Value sil_read(void) {
   int first = next_input();
   if (first == EOF) fail("input exhausted");
-  push(parse_input(first));
+  return parse_input(first);
 }

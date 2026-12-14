@@ -2,10 +2,11 @@ module Main (main) where
 
 import AST
 import CLI
+import qualified Chaitin as C
 import Compiler (compileProgram, compileProgramChecked)
 import Data.Char (isSpace)
 import Data.Either (isLeft)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, subsequences, sort)
 import Interpreter
 import qualified Environment as Env
 import Input (InputValue (..), parseInputValues)
@@ -18,6 +19,9 @@ import Parser
 import System.Exit (exitFailure)
 import TaggedExpr (evalCompiled, runTagged)
 import RegisterIR
+import qualified Interference as I
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import StackDepth
 import Test.HUnit
 import X86 (machineToX86)
@@ -503,6 +507,78 @@ compilerChecks = TestList
               Left err -> error (show err))
         ]
 
+coloringChecks :: Test
+coloringChecks = TestList
+  [ Right (CompileAllocation "a.sam" (Just "homes")) ~=?
+      parseCommand ["compile-asm","a.sam","--allocation","-o","homes"]
+  , "reuses a color for nonadjacent nodes" ~: TestCase (do
+      let result = C.colorGraph 2 Map.empty (graph [(V 0,V 1),(V 1,V 2)])
+      result Map.! V 0 @=? result Map.! V 2
+      [] @=? spills result)
+  , "cheapest spill in a clique" ~: TestCase (do
+      let costs = Map.fromList [(v,if v == V 3 then 1 else 10) | v <- vertices]
+          result = C.colorGraph 4 costs (graph edges)
+      C.Spill 0 @=? result Map.! V 3
+      [0] @=? spills result)
+  , "all simple graphs on five vertices" ~: TestCase
+      (mapM_ verify [(k,es) | k <- [0..5], es <- subsequences edges])
+  ]
+  where
+    vertices = map V [0..4]
+    edges = [(a,b) | a <- vertices, b <- vertices, a < b]
+    graph es = Map.fromList [(a, Set.fromList [b | (x,b) <- es ++ map swap es, x == a]) | a <- vertices]
+    swap (a,b) = (b,a)
+    spills result = sort [i | C.Spill i <- Map.elems result]
+    verify (k,es) = do
+      let result = C.colorGraph k Map.empty (graph es)
+          slots = spills result
+      vertices @=? Map.keys result
+      [0..length slots-1] @=? slots
+      assertBool "color outside palette" (and [0 <= i && i < k | C.Color i <- Map.elems result])
+      assertBool "interfering vertices share a home"
+        (all (\(a,b) -> result Map.! a /= result Map.! b) es)
+
+interferenceChecks :: Test
+interferenceChecks = TestList
+  [ Right (CompileAnalysis "a.sam" (Just "a.txt") True) ~=?
+      parseCommand ["compile-asm","a.sam","--ir","-o","a.txt","--live-ranges"]
+  , Right (CompileAnalysis "a.sil" Nothing False) ~=?
+      parseCommand ["compile-asm","a.sil","--interference"]
+  , "back edge keeps a live across a dead write" ~:
+      check [constant a, label "loop", write a, constant b, Effect (M.Jump "loop") []] (\result -> do
+        pair @=? I.interference result
+        Set.singleton a @=? I.liveOut (snd (I.listing result !! 2)))
+  , "branch joins and overwrites" ~:
+      check [constant a, constant b, Effect (M.JumpIfZero "join") [b],
+             constant a, label "join", write a] (\result -> do
+        pair @=? I.interference result
+        Set.singleton a @=? I.liveOut (snd (I.listing result !! 2))
+        Set.empty @=? I.liveIn (snd (I.listing result !! 3)))
+  , "dying source, isolated registers and separate segments" ~:
+      check [constant a,Move b a,Move b b,write b] (\result -> do
+        Map.fromList [(a,Set.empty),(b,Set.empty)] @=? I.interference result
+        assertBool "split at redefinition" $
+          "2.out-3.in, 3.out-4.in" `isInfixOf` I.renderAnalysis True [result])
+  , "frame-local graphs" ~: TestCase (case I.analyzeIR
+      [constant a,Compute b (M.Call "f") [],write b,write a,Effect M.End [],
+       label "f",Effect (M.Begin 0 0) [],constant a,Effect M.End [a]] of
+        Right [caller,callee] -> do
+          pair @=? I.interference caller
+          Map.singleton a Set.empty @=? I.interference callee
+        other -> assertFailure (show other))
+  , TestCase $ assertBool "unknown target" (isLeft (I.analyzeIR [Effect (M.Jump "bad") []]))
+  ]
+  where
+    a = V 0
+    b = V 1
+    pair = Map.fromList [(a,Set.singleton b),(b,Set.singleton a)]
+    constant r = Compute r (M.PushConst 1) []
+    label name = Effect (M.DefineLabel name) []
+    write r = Effect M.WriteOutput [r]
+    check code verify = TestCase $ case I.analyzeIR code of
+      Right [result] -> verify result
+      other -> assertFailure (show other)
+
 registerChecks :: Test
 registerChecks = TestList
   [ Right (CompileIR "a.sam" (Just "a.ir")) ~=?
@@ -536,7 +612,9 @@ registerChecks = TestList
 
 tests :: Test
 tests = TestList
-  [ TestLabel "register IR" registerChecks
+  [ TestLabel "Chaitin" coloringChecks
+  , TestLabel "interference" interferenceChecks
+  , TestLabel "register IR" registerChecks
   , TestLabel "environment" environmentChecks
   , TestLabel "scoped interpreter" scopedInterpreterChecks
   , TestLabel "scoped stack machine" scopedMachineChecks
@@ -575,13 +653,23 @@ x86Checks = TestList
   , mkBool "x86-64 assembly translates the teacher example"
       (case compiled >>= machineToX86 of
         Right assembly -> all (`isInfixOf` assembly)
-          [ ".globl _main", "call _sil_init"
-          , "call _sil_load", "call _sil_store"
-          , "call _sil_binop", "call _sil_end"
-          , "xorl %eax, %eax\n    leave\n    ret" ]
+          [ ".globl main", ".bss", "movabsq $7, %rax"
+          , "movq .L_sil_global_0(%rip), %rax", "movq %rax, .L_sil_global_2(%rip)"
+          , "addq %rcx, %rax", "imulq %rcx, %rax", "call sil_binop", "jo 8f"
+          , "xorl %eax, %eax", "movq -8(%rbp), %rbx", "leave\n    ret" ]
         Left _ -> False)
+  , mkBool "small integers need no runtime helpers"
+      (case machineToX86 (M.MachineProgram [M.PushConst (-1),M.End]) of
+        Right assembly -> "movabsq $-1, %rax" `isInfixOf` assembly && not ("call " `isInfixOf` assembly)
+        Left _ -> False)
+  , mkBool "large constants use the wide integer helper"
+      (case machineToX86 (M.MachineProgram [M.PushConst maxBound,M.End]) of
+        Right assembly -> "call sil_wide" `isInfixOf` assembly
+        Left _ -> False)
+  , mkBool "invalid frame offsets rejected before assembly"
+      (isLeft (machineToX86 (M.MachineProgram [M.Begin 0 1,M.LoadVar (M.Loc 1),M.End])))
   , mkBool "all reference machine instruction forms lower to x86-64"
-      (all (not . isLeft . machineToX86 . M.MachineProgram . pure)
+      (all (not . isLeft . machineToX86 . M.MachineProgram . (replicate 3 (M.PushConst 1) ++) . pure)
         [ M.ReadInput, M.WriteOutput, M.LoadVar (M.Glob "x")
         , M.StoreVar (M.Glob "x"), M.PushConst 1, M.ApplyBinOp Sub
         , M.MakeArray 2, M.PushString "hello", M.ObjectLength
@@ -592,11 +680,13 @@ x86Checks = TestList
   , mkBool "labels and jumps lower to native control flow"
       (case machineToX86 (M.MachineProgram
           [M.DefineLabel "again", M.PushConst 1, M.JumpIfZero "again",
-           M.JumpIfNonZero "again", M.Jump "again"]) of
+           M.PushConst 0, M.JumpIfNonZero "again", M.Jump "again"]) of
         Right assembly -> all (`isInfixOf` assembly)
           [".L_sil_label_0:", "je .L_sil_label_0",
            "jne .L_sil_label_0", "jmp .L_sil_label_0"]
         Left _ -> False)
+  , mkBool "assembly rejects stack underflow"
+      (isLeft (machineToX86 (M.MachineProgram [M.WriteOutput])))
   , mkBool "invalid jump still fails validation"
       (isLeft (machineToX86 (M.MachineProgram [M.Jump "missing"])))
   , mkBool "string bytes are emitted in UTF-8"
