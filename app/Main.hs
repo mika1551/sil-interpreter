@@ -35,14 +35,14 @@ executeCommand command = case command of
   Version -> putStrLn ("sil-interpreter " ++ showVersion version)
   RunValues sourceFile inputValues
     | takeExtension sourceFile == ".sam" -> withMachine sourceFile $ runMachineInputAndPrint inputValues
-    | otherwise -> withProgram parseInterpreterProgram sourceFile $ \program ->
+    | otherwise -> withProgram sourceFile $ \program ->
         case runProgramInput inputValues program of
           Left runtimeError -> failWith (renderRuntimeError runtimeError)
           Right valuesWritten -> mapM_ (putStrLn . renderOutputValue) valuesWritten
   Run sourceFile inputValues
     | takeExtension sourceFile == ".sam" -> withMachine sourceFile $ \program ->
         runMachineAndPrint inputValues program
-    | otherwise -> withProgram parseInterpreterProgram sourceFile $ \program ->
+    | otherwise -> withProgram sourceFile $ \program ->
         case runProgramValues inputValues program of
           Left runtimeError -> failWith (renderRuntimeError runtimeError)
           Right valuesWritten -> mapM_ (putStrLn . renderOutputValue) valuesWritten
@@ -55,10 +55,8 @@ executeCommand command = case command of
     | otherwise -> withCompiledProgram sourceFile $ runMachineInputAndPrint inputValues
   Ast sourceFile _ | takeExtension sourceFile == ".sam" ->
     failWith "ast expects a .sil or .json file"
-  Ast sourceFile format -> withProgram parseProgram sourceFile $ \program ->
-    putStrLn $ case format of
-        Compact -> programToJson program
-        Pretty -> programToPrettyJson program
+  Ast sourceFile format -> withProgram sourceFile $ \program ->
+    either failWith putStrLn (programToJsonChecked (format == Pretty) program)
   Compile sourceFile outputFile
     | takeExtension sourceFile == ".sam" ->
         failWith "compile expects a .sil or .json file"
@@ -82,7 +80,7 @@ executeCommand command = case command of
         case Machine.validateMachine program of
           Left machineError -> failWith (renderMachineError machineError)
           Right () -> putStrLn (sourceFile ++ ": OK")
-    | otherwise -> withProgram parseInterpreterProgram sourceFile $ \_ ->
+    | otherwise -> withProgram sourceFile $ \_ ->
         putStrLn (sourceFile ++ ": OK")
 
 writeCompiled :: Maybe FilePath -> String -> IO ()
@@ -94,21 +92,17 @@ writeCompiled outputFile result = case outputFile of
       Left fileError -> failWith ("cannot write '" ++ path ++ "': " ++ show fileError)
       Right () -> pure ()
 
-withProgram :: (String -> Either ParseError Program) -> FilePath -> (Program -> IO ()) -> IO ()
-withProgram parseSil sourceFile action = withSource sourceFile $ \source ->
-  case (if takeExtension sourceFile == ".json" then parseJsonProgram else parseSil) source of
+withProgram :: FilePath -> (Program -> IO ()) -> IO ()
+withProgram sourceFile action = withSource sourceFile $ \source ->
+  case (if takeExtension sourceFile == ".json" then parseJsonProgram else parseProgram) source of
     Left parseError -> failWith (sourceFile ++ ": " ++ parseError)
     Right program -> action program
 
 withCompiledProgram :: FilePath -> (MachineProgram -> IO ()) -> IO ()
-withCompiledProgram sourceFile action = withProgram parseCompilable sourceFile $ \program ->
+withCompiledProgram sourceFile action = withProgram sourceFile $ \program ->
   case compileProgramChecked program of
     Left message -> failWith message
     Right compiled -> action compiled
-  where
-    parseCompilable source = case parseProgram source of
-      Right program -> Right program
-      Left _ -> parseInterpreterProgram source
 
 withMachine :: FilePath -> (MachineProgram -> IO ()) -> IO ()
 withMachine sourceFile action = withSource sourceFile $ \source ->

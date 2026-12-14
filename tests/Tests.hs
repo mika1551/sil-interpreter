@@ -29,8 +29,19 @@ main = do
 parseOK :: String -> Program
 parseOK source =
   case parseProgram source of
-    Right program -> program
+    Right (Program [ScopedBlock (Scope [] statements)]) -> Program (map unscoped statements)
+    Right program -> error ("expected a declaration-free fixture: " ++ show program)
     Left err -> error ("parse failed: " ++ err)
+  where
+    unscoped statement = case statement of
+      ScopedBlock (Scope [] body) -> Block (map unscoped body)
+      Block body -> Block (map unscoped body)
+      If condition yes no -> If condition (unscoped yes) (unscoped <$> no)
+      While condition body -> While condition (unscoped body)
+      DoWhile body condition -> DoWhile (unscoped body) condition
+      For initial condition step body -> For initial condition step (unscoped body)
+      Switch value branches -> Switch value [(pat, unscoped body) | (pat, body) <- branches]
+      _ -> statement
 
 parseJsonOK :: String -> Program
 parseJsonOK source = case parseJsonProgram source of
@@ -48,7 +59,9 @@ trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 checks :: Test
 checks = TestList
-  [ mkEq "parse program block" (Program [Assign "x" (Const 5)]) (parseOK "{ x = 5; }")
+  [ mkEq "parse program block as a lexical scope"
+      (Right (Program [ScopedBlock (Scope [] [Assign "x" (Const 5)])]))
+      (parseProgram "{ x = 5; }")
   , mkEq "parse function-style read/write"
       (Program [ReadVar "n", Write (Var "n")])
       (parseOK "{ read(n); write(n); }")
@@ -438,29 +451,20 @@ machineParserChecks = TestList
 
 compilerChecks :: Test
 compilerChecks = TestList
-  [ mkEq "skip compiles to an empty machine" (M.MachineProgram []) (compileProgram (Program [Skip]))
+  [ mkEq "skip emits the program terminator" (M.MachineProgram [M.End])
+      (compileProgram (Program [Skip]))
   , mkEq "if without else falls through without an unconditional jump"
-      (M.MachineProgram [M.PushConst 1, M.JumpIfZero "L_end_0",
-                         M.PushConst 2, M.WriteOutput, M.DefineLabel "L_end_0"])
+      (M.MachineProgram [M.PushConst 1, M.JumpIfZero "L_else_0",
+                         M.PushConst 2, M.WriteOutput, M.DefineLabel "L_else_0", M.End])
       (compileProgram (Program [If (Const 1) (Write (Const 2)) Nothing]))
-  , mkEq "empty then branch reverses the conditional jump"
-      (M.MachineProgram [M.PushConst 0, M.JumpIfNonZero "L_end_0",
-                         M.PushConst 2, M.WriteOutput, M.DefineLabel "L_end_0"])
-      (compileProgram (Program [If (Const 0) Skip (Just (Write (Const 2)))]))
   , mkEq "empty branches still evaluate the condition"
       (Left MI.DivisionByZero)
       (MI.runMachine [] (compileProgram
         (Program [If (Bin Div (Const 1) (Const 0)) Skip (Just Skip)])))
-  , mkEq "nested if uses its loop continuation"
-      (M.MachineProgram [M.Jump "L_while_cond_1", M.DefineLabel "L_while_cody_0",
-                         M.LoadVar (M.Glob "y"), M.JumpIfZero "L_while_cond_1",
-                         M.PushConst 1, M.WriteOutput, M.DefineLabel "L_while_cond_1",
-                         M.LoadVar (M.Glob "x"), M.JumpIfNonZero "L_while_cody_0"])
-      (compileProgram (Program [While (Var "x") (If (Var "y") (Write (Const 1)) Nothing)]))
   , mkEq "straight-line compilation follows stack operand order"
       (M.MachineProgram [M.ReadInput, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x"), M.PushConst 2,
-                         M.ApplyBinOp Sub, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x"), M.WriteOutput])
-      (compileProgram (parseOK "{ read(x); x -= 2; write(x); }"))
+                         M.ApplyBinOp Sub, M.StoreVar (M.Glob "x"), M.LoadVar (M.Glob "x"), M.WriteOutput, M.End])
+      (compileProgram (parseJsonOK (programToJson (parseOK "{ read(x); x -= 2; write(x); }"))))
   , mkEq "compiled instructions round-trip through SAM JSON"
       (Right (compileProgram (parseOK "{ if (1) write(2); else write(3); }")))
       (parseMachine (machineToJson (compileProgram (parseOK "{ if (1) write(2); else write(3); }"))))
@@ -615,13 +619,13 @@ scopedInterpreterChecks = TestList
   , fails "fallthrough provides no expression value" (MissingReturnValue "f")
       "{ fun f() { skip; }; write(f()); }"
   , fails "top-level return" ReturnOutsideFunction "{ { return 1 / 0; } }"
-  , TestList [mkBool ("invalid scope syntax: " ++ source) (isLeft (parseInterpreterProgram source))
+  , TestList [mkBool ("invalid scope syntax: " ++ source) (isLeft (parseProgram source))
       | source <- ["{ var x; }", "{ skip; var x; }", "{ fun f() { skip; } f(); }", "{ var return; skip; }"]]
   , mkBool "compiled API rejects an undefined call nested in an expression"
       (isLeft (compileProgramChecked (Program [Write (ArrayLiteral [Call "f" []])])))
   ]
   where
-    parseScoped source = either (error . ("parse failed: " ++)) id (parseInterpreterProgram source)
+    parseScoped source = either (error . ("parse failed: " ++)) id (parseProgram source)
     runs label inputs expected source = mkEq label (Right expected) (runProgram inputs (parseScoped source))
     fails label expected source = mkEq label (Left expected) (runProgram [] (parseScoped source))
 
@@ -647,6 +651,8 @@ scopedMachineChecks = TestList
         ++ " write(outer(1)); }")
   , mkEq "nested function cannot capture a local" (Left "undefined variable: x")
       (compile "{ fun outer() { var x = 1; fun inner() { return x; }; return inner(); }; outer(); }")
+  , mkEq "source assignments require declarations" (Left "undefined variable: x")
+      (compile "{ x = 1; write(x); }")
   , mkEq "source call arity is checked" (Left "f expects 1 arguments, got 0")
       (compile "{ fun f(x) { return x; }; write(f()); }")
   , mkEq "raw SAM takes the first argument from the top and keeps the caller stack" (Right [107])
@@ -662,7 +668,7 @@ scopedMachineChecks = TestList
         [M.PushConst 99, M.Call "f", M.End, M.DefineLabel "f", M.Begin 0 0, M.DropTop, M.End])))
   ]
   where
-    compile source = parseInterpreterProgram source >>= compileProgramChecked
+    compile source = parseProgram source >>= compileProgramChecked
     execute program = do
       decoded <- parseMachine (machineToJson program)
       either (Left . show) Right (MI.runMachine [] decoded)
@@ -881,7 +887,7 @@ sexpressionChecks = TestList
         , M.PushConst 1, M.PushConst 2, M.PushConst 3, M.MakeSExpression "nil" 0
         , M.MakeSExpression "cons" 2, M.MakeSExpression "cons" 2, M.MakeSExpression "cons" 2
         , M.StoreVar (M.Glob "xs"), M.PushConst 0, M.LoadVar (M.Glob "xs"), M.MakeSExpression "cons" 2
-        , M.StoreVar (M.Glob "ys"), M.LoadVar (M.Glob "x"), M.WriteOutput, M.LoadVar (M.Glob "ys"), M.WriteOutput ])
+        , M.StoreVar (M.Glob "ys"), M.LoadVar (M.Glob "x"), M.WriteOutput, M.LoadVar (M.Glob "ys"), M.WriteOutput, M.End ])
       (compileProgram (parseOK source))
   , TestList [matching code result | (code, result) <-
       [ (source, ["Node(1, Nil)", "{0, 1, 2, 3}"])

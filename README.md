@@ -19,10 +19,14 @@ The interpreter supports a compact imperative language with integer arithmetic a
 - runtime checks for undefined variables, exhausted input, and division by zero
 - JSON parsing and rendering of the AST
 
-The program is a block with one or more statements inside it:
+A SIL program is a block with one or more statements. Declare variables with
+`var` at the start of their scope, before statements. Use `fun` to declare a
+function and `return` to return a value. Pattern variables are declared by
+their case patterns.
 
 ```sil
 {
+    var n;
     read(n);
     if (n > 0) {
         write(n);
@@ -48,6 +52,7 @@ Another example computes factorials:
 
 ```sil
 {
+    var rep, n, f;
     read(rep);
 
     while (rep > 0) {
@@ -77,13 +82,13 @@ cd sil-interpreter
 cabal run sil-interpreter -- --help
 ```
 
-Execute a SIL program. Values passed to `write` are printed one per line:
+Execute a program. Values passed to `write` are printed one per line:
 
 ```console
-$ cabal run sil-interpreter -- run program.sil --input 3 5 4 3
-120
-24
-6
+$ cabal run sil-interpreter -- run sexpressions.sil
+Node(1, Nil)
+{0, 1, 2, 3}
+{1, 2, 3, 4}
 ```
 
 To execute the same source through the abstract machine, add `--machine`.
@@ -91,26 +96,25 @@ The program is compiled in memory and passed directly to the machine
 interpreter; no `.sam` file is needed:
 
 ```sh
-cabal run sil-interpreter -- run program.sil --machine --input 3 5 4 3
+cabal run sil-interpreter -- run sexpressions.sil --machine
 ```
 
-This also works for `.json` AST input. Existing `.sam` files always run on the
-machine, with or without `--machine`.
+This also works for `.json` AST input. `.sam` files run on the machine automatically.
 
 The `run`, `check`, and `ast` commands also accept `.json` files containing
 the JSON AST. The file extension selects the parser:
 
 ```sh
-cabal run sil-interpreter -- run program.json --input 3 5 4 3
-cabal run sil-interpreter -- check program.json
-cabal run sil-interpreter -- ast program.json --pretty
+cabal run sil-interpreter -- run list_example.json --input '[1, 2, 3]' '[10, 20]'
+cabal run sil-interpreter -- check list_example.json
+cabal run sil-interpreter -- ast list_example.json --pretty
 ```
 
 Machine programs use `.sam` files containing JSON instruction arrays. Run or
 check one with the same commands and input option:
 
 ```sh
-cabal run sil-interpreter -- run program.sam --input 3 5 4 3
+cabal run sil-interpreter -- run program.sam --input '[1, "hello", [2, 3]]'
 cabal run sil-interpreter -- check program.sam
 ```
 
@@ -119,24 +123,17 @@ instruction array is printed to standard output:
 
 ```sh
 cabal run sil-interpreter -- compile program.sil -o /tmp/program.sam
-cabal run sil-interpreter -- run /tmp/program.sam --input 3 5 4 3
-cabal run sil-interpreter -- compile program.json
+cabal run sil-interpreter -- run /tmp/program.sam --input '[1, "hello", [2, 3]]'
+cabal run sil-interpreter -- compile list_example.json
 ```
 
 The compiler is also available as `compileProgram :: Program -> MachineProgram`.
-It emits `CONST` or `LD` for numeric expression leaves, then evaluates binary operands
-left to right before `BINOP`. Each statement consumes any value it produces:
-`READ` is followed by `ST`, and `write` ends with `WRITE`. Compound assignments
-load the old value before evaluating the right operand. `if` uses `JZ` to
-select the else branch when both branches contain code. If the then branch
-is empty, it uses `JNZ` to skip the else branch; if the else branch is empty,
-it omits the jump after the then branch. Nested statements can use their
-enclosing statement's exit label. Loops use `JNZ` to repeat while their
-condition is nonzero. `for` compiles as initialization followed by a `while`
-whose body ends with the step. Generated labels have unique numeric suffixes,
-so nested control flow cannot reuse a target. The resulting instruction
-sequence may use different label names from the example `.sam` files while
-behaving the same way.
+SIL source and JSON AST input share a code generator. The compiler resolves
+declared variables to global, local, or argument locations. It uses local slots
+for compiler temporaries and emits `CALL`, `BEGIN`, and `END` for functions.
+Expressions evaluate their operands from left to right. Conditional branches use
+jumps with unique labels, and `for` lowers to initialization followed by a loop
+whose body ends with the step.
 
 Generate x86-64 macOS assembly from a SIL program or from its `.sam` machine
 instructions:
@@ -161,15 +158,16 @@ It has no `write`, so the executable produces no output.
 
 The source parser requires a semicolon after `var x, y, z`.
 
-`ast` applies only to `.sil` and `.json` files. The machine runner executes
-the instructions in a `.sam` file as written.
+The JSON AST represents declaration-free programs with implicit globals. The
+`ast` command accepts JSON AST input and SIL source expressible in that format.
+Programs using declarations, function calls, or returns require SIL source.
 
 To see stack depths in the style of the target pattern probes, compile with
 `--stack-depth`:
 
 ```sh
 cabal run sil-interpreter -- compile program.sil --stack-depth
-cabal run sil-interpreter -- compile program.json --stack-depth -o /tmp/program-stack.txt
+cabal run sil-interpreter -- compile list_example.json --stack-depth -o /tmp/program-stack.txt
 ```
 
 This produces an aligned text listing with labels and a `--   n` comment showing
@@ -198,12 +196,13 @@ The JSON format has a statement at its root. Statements include `"skip"`,
 with `cond` and `body`, `do` with `body` and `cond`, or `if` with `cond`,
 `then`, and `else`. Expressions are `{"var":"name"}`, `{"const":integer}`,
 or an object with `binop`, `left`, and `right`. The `ast` command prints this
-format from either input type.
+format for supported programs.
 
 Strings and arrays work in SIL, the JSON AST, and compiled SAM programs:
 
 ```sil
 {
+    var text, values;
     text = "hello";
     text[0] = 72;
     values = [text, [1, 2], []];
@@ -257,8 +256,8 @@ are checked at runtime.
 Inspect the parsed AST as compact or formatted JSON:
 
 ```sh
-cabal run sil-interpreter -- ast program.sil
-cabal run sil-interpreter -- ast program.sil --pretty
+cabal run sil-interpreter -- ast list_example.json
+cabal run sil-interpreter -- ast list_example.json --pretty
 ```
 
 Check syntax without executing the program:
@@ -267,13 +266,8 @@ Check syntax without executing the program:
 cabal run sil-interpreter -- check program.sil
 ```
 
-The `--input`/`-i` option accepts space-separated or comma-separated integers
-that are consumed by `read` statements in order. These are equivalent:
-
-```sh
-cabal run sil-interpreter -- run program.sil --input 3 5 4 3
-cabal run sil-interpreter -- run program.sil -i 3,5,4,3
-```
+The `--input` option (also spelled `-i`) accepts space-separated or
+comma-separated integers. Each `read` consumes the next input value.
 
 Input values can also be JSON strings or JSON-style arrays containing integers,
 strings, and other arrays, including empty arrays. Quote each array to protect
@@ -289,7 +283,7 @@ linked list `[[1; 10]; [[2; 20]; 0]]`. Scalars and arrays can be mixed,
 for example `--input 3 '[4, 5]' '[]'`. Strings and arrays are also accepted by `.sam` files and `--machine`.
 
 For string input, keep the JSON double quotes inside shell single quotes.
-For example, save `{ read(text); write(text); }` as `echo.sil`, then run:
+For example, save `{ var text; read(text); write(text); }` as `echo.sil`, then run:
 
 ```sh
 cabal run sil-interpreter -- run echo.sil --input '"hello world"'
@@ -345,6 +339,7 @@ Brace lists lower to lowercase `cons`/`nil` S-expressions. The right-associative
 
 ```sil
 {
+  var x, xs;
   x = Node(1, Nil);
   xs = {1, 2, 3};
   write(x);
@@ -384,7 +379,7 @@ for both SIL source and JSON programs:
 
 ```sil
 {
-  value = Pair(11, 22);
+  var value = Pair(11, 22);
   switch (value) {
     case whole @ Pair(first, second) -> write(first); write(second);
     | case _ -> skip;

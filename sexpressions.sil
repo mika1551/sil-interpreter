@@ -1,4 +1,5 @@
 {
+  var x, xs, ys;
   x = Node(1, Nil);
   xs = {1, 2, 3};
   ys = 0 : xs;

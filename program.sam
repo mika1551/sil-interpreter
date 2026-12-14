@@ -1,5 +1,13 @@
 [
   {"BEGIN": [0, 9]},
+  {"CONST": 0},
+  {"ST": ["Glob", "smth"]},
+  {"CONST": 0},
+  {"ST": ["Glob", "buf"]},
+  {"CONST": 0},
+  {"ST": ["Glob", "stack"]},
+  {"CONST": 0},
+  {"ST": ["Glob", "current"]},
   "READ",
   {"ST": ["Glob", "smth"]},
   {"STRING": "["},

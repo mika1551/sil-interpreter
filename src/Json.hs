@@ -1,6 +1,7 @@
 module Json
   ( programToJson
   , programToPrettyJson
+  , programToJsonChecked
   , machineToJson
   , machineToPrettyJson
   ) where
@@ -19,6 +20,17 @@ programToJson = renderCompact . programJson
 programToPrettyJson :: Program -> String
 programToPrettyJson = renderPretty 0 . programJson
 
+programToJsonChecked :: Bool -> Program -> Either String String
+programToJsonChecked pretty program = do
+  let value = programJson program
+  check value
+  pure ((if pretty then renderPretty 0 else renderCompact) value)
+  where
+    check (JsonObject fields) = mapM_ (check . snd) fields
+    check (JsonArray items) = mapM_ check items
+    check UnsupportedAst = Left unsupportedAstMessage
+    check _ = Right ()
+
 machineToJson :: MachineProgram -> String
 machineToJson = renderCompact . machineJson
 
@@ -30,6 +42,7 @@ data JsonValue
   | JsonArray [JsonValue]
   | JsonString String
   | JsonNumber Int
+  | UnsupportedAst
 
 machineJson :: MachineProgram -> JsonValue
 machineJson (MachineProgram instructions) = JsonArray (map instructionJson instructions)
@@ -94,9 +107,10 @@ stmtJson statement = case statement of
   For initial condition step body -> sequenceJson [initial, While condition (Block [body, step])]
   If condition thenBranch elseBranch -> object [("if", object [("cond", exprJson condition), ("then", stmtJson thenBranch), ("else", maybe (string "skip") stmtJson elseBranch)])]
   Block statements -> sequenceJson statements
-  ScopedBlock _ -> error interpreterOnly
-  CallStmt _ _ -> error interpreterOnly
-  Return _ -> error interpreterOnly
+  ScopedBlock (Scope [] statements) -> sequenceJson statements
+  ScopedBlock _ -> UnsupportedAst
+  CallStmt _ _ -> UnsupportedAst
+  Return _ -> UnsupportedAst
   Switch scrutinee branches -> object [("switch", object
     [("scrutinee", exprJson scrutinee), ("branches", JsonArray (map branchJson branches))])]
     where
@@ -123,7 +137,7 @@ patternJson patternValue = case patternValue of
 exprJson :: Expr -> JsonValue
 exprJson expression = case expression of
   Var name -> object [("var", string name)]
-  Call _ _ -> error interpreterOnly
+  Call _ _ -> UnsupportedAst
   Const value -> object [("const", JsonNumber value)]
   StringLiteral text -> object [("string", string text)]
   ArrayLiteral values -> object [("array", JsonArray (map exprJson values))]
@@ -132,8 +146,8 @@ exprJson expression = case expression of
   Length target -> object [("length", exprJson target)]
   Bin op left right -> object [("binop", string (binOpName op)), ("left", exprJson left), ("right", exprJson right)]
 
-interpreterOnly :: String
-interpreterOnly = "declarations, function calls, and returns have no legacy JSON representation"
+unsupportedAstMessage :: String
+unsupportedAstMessage = "AST JSON cannot represent declarations, function calls, or returns"
 
 object :: [(String, JsonValue)] -> JsonValue
 object = JsonObject
@@ -147,6 +161,7 @@ renderCompact value = case value of
   JsonArray values -> "[" ++ intercalate "," (map renderCompact values) ++ "]"
   JsonString text -> renderString text
   JsonNumber number -> show number
+  UnsupportedAst -> error unsupportedAstMessage
   where
     renderField (key, fieldValue) = renderString key ++ ":" ++ renderCompact fieldValue
 
@@ -162,6 +177,7 @@ renderPretty level value = case value of
       renderElement element = indentation (level + 1) ++ renderPretty (level + 1) element
   JsonString text -> renderString text
   JsonNumber number -> show number
+  UnsupportedAst -> error unsupportedAstMessage
 
 indentation :: Int -> String
 indentation level = replicate (level * 2) ' '
